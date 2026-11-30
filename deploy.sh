@@ -74,6 +74,7 @@ rsync -avz --delete \
     --exclude '.github/' \
     --exclude 'data/' \
     --exclude 'CLAUDE.md' \
+    --exclude 'ACCEPTANCE.md' \
     --exclude '.private-terms' \
     --exclude '.deploy.env' \
     "$LOCAL_PATH/" "$PI_HOST:$PI_PATH/"
