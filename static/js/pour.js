@@ -7,7 +7,7 @@
 
 import { $, reducedMotion } from './dom.js';
 
-const PORTION_BITS = { small: 12, medium: 18, large: 24 };
+const PORTION_BITS = { tiny: 6, small: 12, medium: 18, large: 24 };
 const PULSE_BITS = 6;              // a graze pulse is a light sprinkle
 const CONVERGE_MS = 650;
 

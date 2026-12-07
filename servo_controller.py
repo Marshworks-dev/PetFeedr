@@ -13,6 +13,7 @@ AGITATION_STEPS = 40
 # Portion sizes defined as number of dispense cycles
 # Each cycle dispenses ~1/4 cup for consistency
 PORTION_SIZES = {
+    'tiny':   (0.5, '~1/8 cup'), # half a cycle: one jiggled graze pulse
     'small':  (1, '~1/4 cup'),   # 1 cycle
     'medium': (2, '~1/2 cup'),   # 2 cycles  
     'large':  (3, '~3/4 cup'),   # 3 cycles
@@ -46,8 +47,8 @@ def get_portion_description(portion_name):
 
 
 def graze_pulse_count(portion_name):
-    """Pulses that add up to the portion's regular net steps (small 2, medium 4, large 6)."""
-    return get_portion_cycles(portion_name) * BASE_STEPS // GRAZE_PULSE_STEPS
+    """Pulses that add up to the portion's regular net steps (tiny 1, small 2, medium 4, large 6)."""
+    return int(get_portion_cycles(portion_name) * BASE_STEPS) // GRAZE_PULSE_STEPS
 
 
 def _motor():
@@ -87,7 +88,7 @@ def trigger_servo(portion='small', source='scheduled'):
     """Trigger the motor to dispense food.
 
     Args:
-        portion: Size of portion to dispense ('small', 'medium', 'large')
+        portion: Size of portion to dispense ('tiny', 'small', 'medium', 'large')
         source: 'scheduled' or 'manual' — recorded in the completed log
             line, which is the single source of truth for feeding stats
 
@@ -100,6 +101,16 @@ def trigger_servo(portion='small', source='scheduled'):
     # Get number of cycles for the requested portion
     num_cycles = get_portion_cycles(portion)
     portion_desc = get_portion_description(portion)
+
+    if num_cycles < 1:
+        # A tiny is one graze pulse, jiggle included: the 11-14 bench test
+        # weighed pulses without the jiggle ~20% light. trigger_pulse
+        # de-energizes the motor itself; errors propagate to feed_pet.
+        log.info(f"Dispensing {portion} portion ({portion_desc}) - one pulse")
+        trigger_pulse(jiggle=True)
+        elapsed = time.time() - start_time
+        log_completed(elapsed, portion, source)
+        return elapsed
 
     try:
         Motor1 = _motor()

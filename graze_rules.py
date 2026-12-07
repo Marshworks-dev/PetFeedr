@@ -64,7 +64,12 @@ def spacing_problem(time, graze, entries):
     return None
 
 
+TINY_NO_GRAZE = "A tiny is already one small drop, so it can't graze."
+
+
 def graze_problem(entry, entries):
     """Why `entry` can't be a graze where it is, or None."""
+    if entry.get('portion') == 'tiny':
+        return TINY_NO_GRAZE
     return (midnight_problem(entry['time'], entry['is_fixed'])
             or spacing_problem(entry['time'], True, entries))

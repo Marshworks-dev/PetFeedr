@@ -28,11 +28,12 @@ STATIC_DIR = Path(__file__).parent / 'static'
 
 
 def cups(value):
-    """0.75 → "¾ cup", 1.25 → "1¼ cups" — kitchen fractions read faster than decimals."""
-    quarters = int(round(float(value) * 4))
-    whole, frac = divmod(quarters, 4)
-    text = (str(whole) if whole else '') + ['', '¼', '½', '¾'][frac] or '0'
-    return f"{text} cup{'' if quarters <= 4 and quarters != 0 else 's'}"
+    """0.75 → "¾ cup", 1.125 → "1⅛ cups" — kitchen fractions read faster than
+    decimals. Eighths, so a tiny (⅛ cup) never rounds away to nothing."""
+    eighths = int(round(float(value) * 8))
+    whole, frac = divmod(eighths, 8)
+    text = (str(whole) if whole else '') + ['', '⅛', '¼', '⅜', '½', '⅝', '¾', '⅞'][frac] or '0'
+    return f"{text} cup{'' if eighths <= 8 and eighths != 0 else 's'}"
 
 
 def compute_asset_version():
@@ -181,7 +182,7 @@ def _schedule_rows(ctx):
 
 def _feed_card(ctx):
     manual = ctx['manual']
-    no_extras = not manual['fits']['small']
+    no_extras = not any(manual['fits'].values())  # tiny is the last one to stop fitting
     return {
         'fits': manual['fits'],
         'no_extras': no_extras,

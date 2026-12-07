@@ -796,7 +796,7 @@ class TestScheduleRoutes(TempCwd):
         state = _api_state(web_interface)
         self.assertEqual(self._file(), before)
         self.assertEqual(state['schedule'][0]['time'], '8:00 AM')
-        self.assertEqual([p['letter'] for p in state['portions']], ['S', 'M', 'L'])
+        self.assertEqual([p['letter'] for p in state['portions']], ['T', 'S', 'M', 'L'])
         self.assertEqual(state['asset_version'], web_interface.view_state.ASSET_VERSION)
 
     def test_index_embeds_initial_state_and_sw_is_version_stamped(self):
@@ -982,9 +982,9 @@ class TestSlateLook(unittest.TestCase):
         self.assertAlmostEqual(_hue_gap('#ff0000', '#00ffff'), 180, places=0)
 
     def test_portion_colours_step_down_in_lightness(self):
-        # Small, medium, large read apart without colour vision
+        # Tiny, small, medium, large read apart without colour vision
         for theme, tokens in self.themes.items():
-            sizes = [tokens[f'color-portion-{s}'] for s in ('small', 'medium', 'large')]
+            sizes = [tokens[f'color-portion-{s}'] for s in ('tiny', 'small', 'medium', 'large')]
             for lighter, darker in zip(sizes, sizes[1:]):
                 self.assertGreater(_luminance(lighter), _luminance(darker), f'{theme}: {lighter} vs {darker}')
                 self.assertGreaterEqual(_contrast(lighter, darker), 1.3, f'{theme}: {lighter} vs {darker}')
@@ -1555,13 +1555,15 @@ class TestDashboardExtras(TempCwd):
             f.write(f"{stamp},1 - INFO - Feeding completed in 0.3s (small portion, manual)\n")
         st = manual_limit.status()
         self.assertEqual((st['used'], st['remaining']), (0.25, 0.5))
-        self.assertEqual(st['fits'], {'small': True, 'medium': True, 'large': False})
+        self.assertEqual(st['fits'], {'tiny': True, 'small': True, 'medium': True, 'large': False})
 
     def test_cups_formatter(self):
         import view_state
         f = view_state.cups
         self.assertEqual([f(0), f(0.25), f(0.5), f(1), f(1.25), f(2)],
                          ['0 cups', '¼ cup', '½ cup', '1 cup', '1¼ cups', '2 cups'])
+        # A tiny is ⅛ cup: it must never round away to "0 cups"
+        self.assertEqual([f(0.125), f(0.375), f(1.125)], ['⅛ cup', '⅜ cup', '1⅛ cups'])
 
     def test_refill_by_date_leaves_low_alert_margin(self):
         import dashboard
@@ -1930,6 +1932,118 @@ class TestScheduledFeedIdempotent(TempCwd):
         self.assertEqual(motor.call_count, 1)
 
 
+class TestTinyPortion(TempCwd):
+    """A tiny (~1/8 cup) is one jiggled graze pulse, can't graze, and counts 0.125 cup."""
+
+    def setUp(self):
+        super().setUp()
+        schedule.clear()
+        import web_interface
+        self.client = web_interface.app.test_client()
+        self.json = {'Accept': 'application/json'}
+
+    def tearDown(self):
+        schedule.clear()
+        super().tearDown()
+
+    def _write(self, text):
+        with open('feeding_schedules.txt', 'w') as f:
+            f.write(text)
+
+    def _file(self):
+        with open('feeding_schedules.txt') as f:
+            return f.read()
+
+    def test_schedule_line_round_trips(self):
+        self.assertEqual(parse_schedule_line("08:00,tiny,fixed"), ("08:00", "tiny", True, False))
+        import schedule_store
+        self._write("08:00,tiny,fixed\n09:00,small\n")
+        schedule_store.write_entries(schedule_store.read_entries())
+        self.assertEqual(self._file(), "08:00,tiny,fixed\n09:00,small\n")
+
+    def test_tiny_is_one_jiggled_pulse_and_one_completed_line(self):
+        import servo_controller
+        jiggles = []
+        with patch('servo_controller.trigger_pulse', side_effect=lambda jiggle: jiggles.append(jiggle)), \
+             patch('servo_controller._motor') as motor, \
+             self.assertLogs('petfeedr', level='INFO') as logs:
+            servo_controller.trigger_servo('tiny', 'scheduled')
+        self.assertEqual(jiggles, [True])  # the 11-14 bench test: no jiggle runs ~20% light
+        motor.assert_not_called()
+        completed = [l for l in logs.output if 'Feeding completed' in l]
+        self.assertEqual(len(completed), 1)
+        self.assertIn('(tiny portion, scheduled)', completed[0])
+
+    def test_tiny_counts_an_eighth_of_a_cup(self):
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        line = f"{stamp},5 - INFO - Feeding completed in 0.1s (tiny portion, scheduled)"
+        today = feeding_stats.parse_weekly_stats(lines=[line])[-1]
+        self.assertEqual((today['tiny'], today['total_cups'], today['total_feedings']), (1, 0.125, 1))
+
+    def test_add_tiny_and_change_portion_to_tiny(self):
+        resp = self.client.post('/add', data={'feeding_time': '13:00', 'portion': 'tiny'}, headers=self.json)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self._file(), "13:00,tiny,fixed\n")
+        self._write("07:00,small,fixed\n")
+        self.client.post('/update_portion', data={'base_time': '07:00', 'portion': 'tiny'}, headers=self.json)
+        self.assertEqual(self._file(), "07:00,tiny,fixed\n")
+
+    def test_tiny_cant_graze(self):
+        self._write("13:00,tiny,fixed\n")
+        resp = self.client.post('/toggle_graze', data={'base_time': '13:00'}, headers=self.json)
+        self.assertEqual(resp.status_code, 409)
+        self.assertIn("one small drop", resp.get_json()['message'])
+        self.assertEqual(self._file(), "13:00,tiny,fixed\n")
+
+    def test_changing_a_graze_to_tiny_turns_graze_off(self):
+        self._write("17:30,small,fixed,graze\n")
+        feeder_core.save_todays_schedule([{'base_time': '17:30', 'actual_time': '17:30', 'portion': 'small',
+                                           'is_fixed': True, 'randomized': False, 'graze': True}])
+        resp = self.client.post('/update_portion', data={'base_time': '17:30', 'portion': 'tiny'},
+                                headers=self.json)
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("graze is off", resp.get_json()['message'])
+        self.assertEqual(self._file(), "17:30,tiny,fixed\n")
+        (today,) = feeder_core.load_todays_schedule()
+        self.assertEqual((today['portion'], today['graze']), ('tiny', False))
+
+    def test_graze_still_needs_room_from_a_tiny(self):
+        self._write("13:00,tiny,fixed\n13:20,small,fixed\n")
+        resp = self.client.post('/toggle_graze', data={'base_time': '13:20'}, headers=self.json)
+        self.assertEqual(resp.status_code, 409)
+        self.assertIn("Too close", resp.get_json()['message'])
+
+    def test_unknown_portion_still_falls_back_to_small(self):
+        resp = self.client.post('/add', data={'feeding_time': '13:00', 'portion': 'teeny'}, headers=self.json)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self._file(), "13:00,small,fixed\n")
+
+    def test_tiny_slot_fed_once_across_a_restart(self):
+        feeder_core.save_todays_schedule([{'base_time': '03:00', 'actual_time': '03:00',
+                                           'portion': 'tiny', 'is_fixed': True, 'randomized': False}])
+        with patch('feeder_core.trigger_servo', return_value=0.1) as motor, \
+             patch('feeder_core.notify.send'):
+            feeder_core.resync_today()
+            schedule.jobs[0].run()
+            feeder_core.resync_today()
+            schedule.jobs[0].run()
+        self.assertEqual(motor.call_count, 1)
+        self.assertEqual(motor.call_args.args[0] if motor.call_args.args else motor.call_args.kwargs['portion'],
+                         'tiny')
+
+    def test_extras_left_while_only_a_tiny_fits(self):
+        import view_state
+        card = view_state._feed_card({'manual': {'fits': {'tiny': True, 'small': False, 'medium': False,
+                                                          'large': False},
+                                                 'remaining': 0.125, 'allowance': 0.75},
+                                      'grazing_until': None})
+        self.assertFalse(card['no_extras'])
+        card = view_state._feed_card({'manual': {'fits': dict.fromkeys(('tiny', 'small', 'medium', 'large'), False),
+                                                 'remaining': 0, 'allowance': 0.75},
+                                      'grazing_until': None})
+        self.assertTrue(card['no_extras'])
+
+
 class TestClockWait(unittest.TestCase):
     def test_off_pi_returns_immediately(self):
         sleeps = []
@@ -1994,7 +2108,7 @@ class TestGraze(TempCwd):
 
     def test_pulses_add_up_to_the_regular_portion(self):
         from servo_controller import graze_pulse_count, GRAZE_PULSE_STEPS, BASE_STEPS, get_portion_cycles
-        for portion, pulses in [('small', 2), ('medium', 4), ('large', 6)]:
+        for portion, pulses in [('tiny', 1), ('small', 2), ('medium', 4), ('large', 6)]:
             self.assertEqual(graze_pulse_count(portion), pulses)
             self.assertEqual(pulses * GRAZE_PULSE_STEPS, get_portion_cycles(portion) * BASE_STEPS)
 
@@ -2959,7 +3073,8 @@ class TestPorchKey(PasscodeCase):
         self.assertNotIn('Set-Cookie', resp.headers)
 
     def test_only_small_and_never_coerced(self):
-        for data in ({'portion': 'large'}, {'portion': 'medium'}, {'portion': 'huge'}, {}):
+        for data in ({'portion': 'large'}, {'portion': 'medium'}, {'portion': 'tiny'},
+                     {'portion': 'huge'}, {}):
             with self.subTest(data=data):
                 resp, feed = self._feed(data)
                 self.assertEqual(resp.status_code, 400)

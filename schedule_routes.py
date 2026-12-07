@@ -187,12 +187,17 @@ def update_portion():
     if new_portion not in PORTION_SIZES:
         new_portion = DEFAULT_PORTION
 
+    # A tiny is a single drop (graze_rules.TINY_NO_GRAZE), so it takes the graze off
+    graze_dropped = False
     try:
         with STATE_LOCK:
             entries = schedule_store.read_entries()
             for entry in entries:
                 if entry['time'] == base_time:
                     entry['portion'] = new_portion
+                    if new_portion == 'tiny' and entry['graze']:
+                        entry['graze'] = False
+                        graze_dropped = True
             schedule_store.write_entries(entries)
 
             # Keep today's schedule in step so the already-registered job
@@ -201,11 +206,15 @@ def update_portion():
             for entry in todays_schedule:
                 if entry['base_time'] == base_time:
                     entry['portion'] = new_portion
+                    if graze_dropped:
+                        entry['graze'] = False
             save_todays_schedule(todays_schedule)
             resync_today()
 
-        log.info(f"Updated portion for {base_time} to {new_portion}")
-        return success_response(f'Portion updated to {new_portion}')
+        log.info(f"Updated portion for {base_time} to {new_portion}"
+                 + (" (graze off)" if graze_dropped else ""))
+        return success_response(f'Portion updated to {new_portion}'
+                                + ('. A tiny is one drop, so graze is off.' if graze_dropped else ''))
     except Exception as e:
         log.error(f"Error updating portion: {e}")
         return error_response('Error updating portion', 500)
