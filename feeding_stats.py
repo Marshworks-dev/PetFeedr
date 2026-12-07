@@ -10,7 +10,7 @@ import re
 from datetime import datetime, timedelta
 
 # Cups per portion size — single source of truth (was duplicated 3x)
-PORTION_CUPS = {'small': 0.25, 'medium': 0.50, 'large': 0.75}
+PORTION_CUPS = {'tiny': 0.125, 'small': 0.25, 'medium': 0.50, 'large': 0.75}
 
 # The "Feeding completed" line is the single record of a dispense — written
 # by trigger_servo on success, tagged with its source since the schema change:
@@ -118,7 +118,7 @@ def parse_weekly_stats(lines=None):
             'date': d.isoformat(),
             'day_label': d.strftime('%a'),
             'is_today': d == today,
-            'small': 0, 'medium': 0, 'large': 0,
+            'tiny': 0, 'small': 0, 'medium': 0, 'large': 0,
             'total_cups': 0.0,
             'manual_count': 0,
             'total_feedings': 0

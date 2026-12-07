@@ -4,7 +4,7 @@ An automated pet feeder powered by a Raspberry Pi. Schedule feedings, control po
 
 ## Features
 
-- Schedule feeding times with configurable portion sizes (small, medium, large)
+- Schedule feeding times with configurable portion sizes (tiny, small, medium, large)
 - Optional schedule randomization (±30 min) to mimic natural feeding patterns
 - Web interface for managing schedules, triggering manual feedings, and viewing activity history
 - Stepper motor control (DRV8825) with anti-jam agitation

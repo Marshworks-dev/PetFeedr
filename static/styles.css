@@ -59,6 +59,7 @@
     --color-on-danger: #ffffff;
 
     /* Portion sizes step down in lightness, so they read apart without colour */
+    --color-portion-tiny: #e1ebf5;
     --color-portion-small: #b9d0e6;
     --color-portion-medium: #5b8fbf;
     --color-portion-large: #2f4a63;
@@ -119,6 +120,7 @@
     --color-warning: #f5b14c;
     --color-danger: #ff8a80;
     --color-on-danger: #11161c;
+    --color-portion-tiny: #f4f8fc;
     --color-portion-small: #c9dbec;
     --color-portion-medium: #8bb4dc;
     --color-portion-large: #5a86b8;
@@ -639,11 +641,17 @@ body {
     text-transform: capitalize;
 }
 
+.portion-tiny {
+    background: color-mix(in srgb, var(--color-portion-tiny) 40%, transparent);
+    color: var(--color-text);
+}
+
 .portion-small {
     background: color-mix(in srgb, var(--color-portion-small) 30%, transparent);
     color: var(--color-text);
 }
 
+.next-feeding-card .portion-tiny,
 .next-feeding-card .portion-small {
     background: rgba(255,255,255,0.14);
     color: var(--color-on-ink);
@@ -902,6 +910,8 @@ body {
     50%      { box-shadow: 0 0 0 8px color-mix(in srgb, var(--color-brand) 20%, transparent); }
 }
 
+.timeline-dot.portion-tiny   { border-color: var(--color-portion-tiny); --dot-fill: var(--color-portion-tiny); }
+.timeline-dot.portion-tiny.is-past   { background: var(--color-portion-tiny); }
 .timeline-dot.portion-small  { border-color: var(--color-portion-small); --dot-fill: var(--color-portion-small); }
 .timeline-dot.portion-small.is-past  { background: var(--color-portion-small); }
 .timeline-dot.portion-medium { border-color: var(--color-portion-medium); --dot-fill: var(--color-portion-medium); }
@@ -954,6 +964,7 @@ body {
     --fill: var(--color-primary);
 }
 
+.trail.portion-tiny   { --fill: var(--color-portion-tiny); }
 .trail.portion-small  { --fill: var(--color-portion-small); }
 .trail.portion-medium { --fill: var(--color-portion-medium); }
 .trail.portion-large  { --fill: var(--color-portion-large); }
@@ -1225,6 +1236,7 @@ body {
     transform: scale(1.05);
 }
 
+.portion-segment input:checked + .portion-segment-label.portion-tiny,
 .portion-segment input:checked + .portion-segment-label.portion-small {
     background: var(--color-primary);
     color: var(--color-on-primary);
