@@ -32,7 +32,8 @@ NARROWEST_BAR_PX = 250
 
 def read_schedules_with_details():
     """Schedule entries merged with today's actual (possibly randomized) times."""
-    todays_by_base = {s['base_time']: s for s in load_todays_schedule() or []}
+    todays = load_todays_schedule()
+    todays_by_base = {s['base_time']: s for s in todays or []}
 
     schedules = []
     for entry in schedule_store.read_entries():
@@ -53,6 +54,10 @@ def read_schedules_with_details():
             'is_fixed': entry['is_fixed'],
             'graze': entry['graze'],
             'randomized': actual_time != time_str,
+            # False for a set time today's schedule doesn't hold: one added
+            # after its time had passed, which starts tomorrow. (No schedule
+            # for today at all means it hasn't been rolled yet, not that.)
+            'in_today': todays is None or time_str in todays_by_base,
             'sort_key': actual_dt
         })
 
@@ -67,7 +72,7 @@ def get_next_feeding(schedules):
 
     current_time = datetime.now().strftime("%H:%M")
     for sched in schedules:
-        if sched['actual_time_24h'] > current_time:
+        if sched.get('in_today', True) and sched['actual_time_24h'] > current_time:
             return sched
 
     # If no upcoming feeding today, return the first one (for tomorrow)
@@ -80,7 +85,11 @@ def mark_past_feedings(schedules):
     found_next = False
 
     for sched in schedules:
-        if sched['actual_time_24h'] < current_time:
+        if not sched.get('in_today', True):
+            # Starts tomorrow: not one of today's meals, past or next
+            sched['is_past'] = False
+            sched['is_next'] = False
+        elif sched['actual_time_24h'] < current_time:
             sched['is_past'] = True
             sched['is_next'] = False
         elif not found_next:
@@ -96,7 +105,8 @@ def mark_past_feedings(schedules):
 
 def attach_outcomes(schedules, now=None):
     """Tag each slot with what actually happened: status is 'fed', 'late',
-    'failed', 'missed', 'due', or 'upcoming'; late_min for caught-up feeds."""
+    'failed', 'missed', 'due', 'upcoming', or 'tomorrow' (a set time that
+    isn't in today's schedule); late_min for caught-up feeds."""
     now = now or datetime.now()
     today = now.date()
     todays_events, log_lines = todays_records(today)
@@ -104,7 +114,10 @@ def attach_outcomes(schedules, now=None):
         slot = datetime.combine(today, s['sort_key'].time())
         status, late_min = slot_outcome(s['actual_time_24h'], today, todays_events, log_lines)
         if status is None:
-            if slot > now:
+            if not s.get('in_today', True):
+                # Nothing was ever due today, so silence here is not a miss
+                status = 'tomorrow'
+            elif slot > now:
                 status = 'upcoming'
             elif now - slot <= timedelta(minutes=DUE_GRACE_MIN):
                 status = 'due'
@@ -265,6 +278,13 @@ def hopper_card(consumption):
     return status
 
 
+def all_fed_today(schedules):
+    """Every one of today's slots is behind us. A slot that starts tomorrow
+    isn't one of today's."""
+    todays = [s for s in schedules if s.get('in_today', True)]
+    return bool(todays) and all(s.get('is_past') for s in todays)
+
+
 def index_context():
     """Everything index.html renders, minus app-level constants."""
     schedules = attach_outcomes(mark_past_feedings(read_schedules_with_details()))
@@ -282,7 +302,7 @@ def index_context():
         'next_feeding': get_next_feeding(schedules),
         'portion_info': {name: desc for name, (cycles, desc) in PORTION_SIZES.items()},
         'daily_total': calculate_daily_total(schedules),
-        'all_fed_today': bool(schedules) and all(s.get('is_past') for s in schedules),
+        'all_fed_today': all_fed_today(schedules),
         'last_feeding': recent_activity[0] if recent_activity else None,
         'timeline_start': timeline_start,
         'timeline_end': timeline_end,

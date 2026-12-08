@@ -26,26 +26,44 @@ def valid_hhmm(value):
         return False
 
 
+def _now():
+    return datetime.now()
+
+
 def replace_today_entry(base_time, portion, is_fixed, graze=False):
-    """Re-roll one entry in today's schedule (or add it). Caller holds STATE_LOCK."""
-    todays_schedule = [s for s in load_todays_schedule() or [] if s['base_time'] != base_time]
+    """Re-roll one entry in today's schedule (or add it). Caller holds STATE_LOCK.
+    Returns (actual_time, feeds_today).
+
+    A slot that is new to today and whose time has already passed stays out
+    of today's schedule. Its job can't fire before tomorrow, and listed today
+    it reads as a missed meal: to the dashboard, to the startup catch-up
+    (which would journal the miss) and to an outside watchdog. It joins at
+    midnight, when the day's schedule is rebuilt from the file.
+    """
+    current = load_todays_schedule() or []
+    was_today = any(s['base_time'] == base_time for s in current)
+    todays_schedule = [s for s in current if s['base_time'] != base_time]
     if is_fixed:
         actual_time = base_time
     else:
         busy = [(datetime.strptime(s['actual_time'], "%H:%M"), s.get('graze', False))
                 for s in todays_schedule]
         actual_time = apply_random_offset(base_time, graze_rules.VARY_MIN, busy, graze)
-    todays_schedule.append({
-        'base_time': base_time,
-        'actual_time': actual_time,
-        'portion': portion,
-        'is_fixed': is_fixed,
-        'randomized': actual_time != base_time,
-        'graze': graze,
-    })
+    # Same minute counts as passed: the scheduler registers a time that is
+    # not still ahead for tomorrow
+    feeds_today = was_today or actual_time > _now().strftime("%H:%M")
+    if feeds_today:
+        todays_schedule.append({
+            'base_time': base_time,
+            'actual_time': actual_time,
+            'portion': portion,
+            'is_fixed': is_fixed,
+            'randomized': actual_time != base_time,
+            'graze': graze,
+        })
     save_todays_schedule(todays_schedule)
     resync_today()
-    return actual_time
+    return actual_time, feeds_today
 
 
 @schedule_bp.route('/add', methods=['POST'])
@@ -71,17 +89,20 @@ def add_job():
                 return error_response(problem, 409)
             entries.append({'time': feeding_time, 'portion': portion, 'is_fixed': is_fixed})
             schedule_store.write_entries(entries)
-            actual_time = replace_today_entry(feeding_time, portion, is_fixed)
+            actual_time, feeds_today = replace_today_entry(feeding_time, portion, is_fixed)
 
         feeding_time_12h = datetime.strptime(feeding_time, "%H:%M").strftime("%I:%M %p").lstrip("0")
         actual_time_12h = datetime.strptime(actual_time, "%H:%M").strftime("%I:%M %p").lstrip("0")
 
+        # Appended, so a log reader matching "Added feeding time: <time>" still does
+        when = '' if feeds_today else ', starts tomorrow'
         if is_fixed:
-            log.info(f"Added feeding time: {feeding_time_12h} ({portion} portion) (fixed)")
+            log.info(f"Added feeding time: {feeding_time_12h} ({portion} portion) (fixed){when}")
         else:
-            log.info(f"Added feeding time: {feeding_time_12h} → {actual_time_12h} ({portion} portion)")
+            log.info(f"Added feeding time: {feeding_time_12h} → {actual_time_12h} ({portion} portion){when}")
 
-        return success_response(f'Added {feeding_time_12h} feeding')
+        return success_response(f'Added {feeding_time_12h} feeding'
+                                + ('' if feeds_today else ', starting tomorrow'))
 
     except Exception as e:
         log.error(f"Error adding feeding time: {e}")

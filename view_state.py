@@ -55,6 +55,7 @@ _STATUS_TEXT = {
     'failed': 'Failed — check for a jam',
     'missed': 'Missed',
     'due': 'Due now',
+    'tomorrow': 'Starts tomorrow',
 }
 
 
