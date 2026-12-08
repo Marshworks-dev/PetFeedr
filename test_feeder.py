@@ -1442,6 +1442,125 @@ class TestCatchUpRecordsMisses(TempCwd):
         self.assertEqual((missed[0]['scheduled_for'], missed[0]['late_by_min']), ('06:00', 360))
 
 
+class TestLateAddStartsTomorrow(TempCwd):
+    """A feeding added after its time has passed is tomorrow's. Nothing was
+    due today, so nothing shows or records it as missed."""
+
+    def setUp(self):
+        super().setUp()
+        schedule.clear()
+        import web_interface
+        self.web = web_interface
+        self.client = web_interface.app.test_client()
+        self.json = {'Accept': 'application/json'}
+
+    def tearDown(self):
+        schedule.clear()
+        super().tearDown()
+
+    def _at(self, hhmm):
+        return datetime.combine(date.today(), datetime.strptime(hhmm, "%H:%M").time())
+
+    def _post(self, path, at, **form):
+        with patch('schedule_routes._now', return_value=self._at(at)):
+            return self.client.post(path, data=form, headers=self.json)
+
+    def _todays(self):
+        return [(s['base_time'], s['actual_time']) for s in feeder_core.load_todays_schedule()]
+
+    def _slot(self, time, **kw):
+        return {'base_time': time, 'actual_time': time, 'portion': 'small',
+                'is_fixed': True, 'randomized': False, 'graze': False, **kw}
+
+    def test_added_after_its_time_stays_out_of_today_and_no_restart_calls_it_missed(self):
+        import events
+        with open('feeding_schedules.txt', 'w') as f:
+            f.write("04:00,small,fixed\n")
+        feeder_core.save_todays_schedule([self._slot('04:00')])
+        events.record('dispense', portion='small', cups=0.25, source='scheduled',
+                      base_time='04:00', scheduled_for='04:00')
+
+        with self.assertLogs('petfeedr', level='INFO') as logged:
+            resp = self._post('/add', '13:12', feeding_time='10:00')
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("Added feeding time: 10:00 AM (small portion) (fixed), starts tomorrow",
+                      '\n'.join(logged.output))
+        self.assertEqual(resp.get_json()['message'], 'Added 10:00 AM feeding, starting tomorrow')
+        with open('feeding_schedules.txt') as f:
+            self.assertEqual(f.read(), "04:00,small,fixed\n10:00,small,fixed\n")
+        self.assertEqual(self._todays(), [('04:00', '04:00')])
+
+        # The restart that journaled a false miss: a deploy later the same day
+        with patch('feeder_core.feed_pet') as feed:
+            feeder_core.catch_up_missed(now=self._at('17:05'))
+        feed.assert_not_called()
+        self.assertEqual([e for e in events.read_all() if e['event'] == 'missed'], [])
+
+    def test_added_before_its_time_still_feeds_today(self):
+        resp = self._post('/add', '13:12', feeding_time='14:00')
+        self.assertEqual(resp.get_json()['message'], 'Added 2:00 PM feeding')
+        self.assertEqual(self._todays(), [('14:00', '14:00')])
+        # The same minute has passed: the scheduler would register it for tomorrow
+        resp = self._post('/add', '13:12', feeding_time='13:12')
+        self.assertEqual(resp.get_json()['message'], 'Added 1:12 PM feeding, starting tomorrow')
+        self.assertEqual(self._todays(), [('14:00', '14:00')])
+
+    def test_dashboard_says_starts_tomorrow_and_a_real_miss_still_says_missed(self):
+        import dashboard
+        import view_state
+        with open('feeding_schedules.txt', 'w') as f:
+            f.write("06:00,small,fixed\n10:00,small,fixed,graze\n")
+        feeder_core.save_todays_schedule([self._slot('06:00')])  # 06:00 was due and nothing came out
+        rows = dashboard.attach_outcomes(
+            dashboard.mark_past_feedings(dashboard.read_schedules_with_details()), now=self._at('17:05'))
+        by_time = {r['base_time_24h']: r for r in rows}
+        self.assertEqual({t: r['status'] for t, r in by_time.items()},
+                         {'06:00': 'missed', '10:00': 'tomorrow'})
+        late_add = by_time['10:00']
+        self.assertEqual((late_add['is_past'], late_add['is_next']), (False, False))
+        self.assertEqual(view_state._status_text(late_add), 'Starts tomorrow')
+        self.assertIsNone(view_state._status_badge(late_add))
+        self.assertEqual(view_state._status_badge(by_time['06:00']), '!')
+
+        slot = next(s for s in _api_state(self.web)['timeline']['slots'] if s['key'] == '10:00')
+        self.assertEqual((slot['status'], slot['status_text'], slot['badge']),
+                         ('tomorrow', 'Starts tomorrow', None))
+
+    def test_a_tomorrow_slot_is_not_todays_next_or_unfinished_business(self):
+        import dashboard
+        done = {'actual_time_24h': '00:00', 'in_today': True, 'is_past': True}
+        tomorrow = {'actual_time_24h': '23:59', 'in_today': False, 'is_past': False}
+        self.assertTrue(dashboard.all_fed_today([done, tomorrow]))
+        self.assertFalse(dashboard.all_fed_today([tomorrow]))
+        # Still ahead on the clock, but nothing fires from it today
+        self.assertIs(dashboard.get_next_feeding([done, tomorrow]), done)
+
+    def test_no_schedule_for_today_yet_is_not_starts_tomorrow(self):
+        import dashboard
+        with open('feeding_schedules.txt', 'w') as f:
+            f.write("06:00,small,fixed\n")
+        (row,) = dashboard.read_schedules_with_details()   # todays_schedule.json not rolled yet
+        self.assertTrue(row['in_today'])
+
+    def test_toggle_fixed_does_not_pull_a_tomorrow_slot_into_today(self):
+        with open('feeding_schedules.txt', 'w') as f:
+            f.write("10:00,small,fixed\n")
+        feeder_core.save_todays_schedule([])
+        with patch('schedule_routes.apply_random_offset', return_value='10:20'):
+            self._post('/toggle_fixed', '13:12', base_time='10:00')
+        self.assertEqual(self._todays(), [])
+
+    def test_toggle_fixed_keeps_an_unfed_slot_that_was_due_today(self):
+        # It was in today's schedule and nothing came out: that is a real
+        # miss, and re-rolling it must not hide it as "starts tomorrow"
+        with open('feeding_schedules.txt', 'w') as f:
+            f.write("10:00,small,fixed\n")
+        feeder_core.save_todays_schedule([self._slot('10:00')])
+        with patch('schedule_routes.apply_random_offset', return_value='10:20'):
+            self._post('/toggle_fixed', '13:12', base_time='10:00')
+        self.assertEqual(self._todays(), [('10:00', '10:20')])
+
+
 class TestOnTimeSummary(unittest.TestCase):
     TODAY = date(2026, 9, 29)
 
@@ -2287,7 +2406,9 @@ class TestGrazeRoute(TempCwd):
     def test_toggle_fixed_keeps_graze(self):
         with open('feeding_schedules.txt', 'w') as f:
             f.write("17:30,medium,graze\n")
-        self.client.post('/toggle_fixed', data={'base_time': '17:30'}, headers=self.json)
+        # Before 17:30, so the slot is still one of today's whenever this runs
+        with patch('schedule_routes._now', return_value=datetime(2026, 1, 1, 9, 0)):
+            self.client.post('/toggle_fixed', data={'base_time': '17:30'}, headers=self.json)
         with open('feeding_schedules.txt') as f:
             self.assertEqual(f.read(), "17:30,medium,fixed,graze\n")
         self.assertTrue(feeder_core.load_todays_schedule()[0]['graze'])

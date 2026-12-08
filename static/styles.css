@@ -942,6 +942,13 @@ body {
     animation: dotPulse 1s ease infinite;
 }
 
+/* Added after its time today: on the bar so the new slot is visible, faded
+   because nothing is due from it until tomorrow. Full strength while its
+   tooltip is open: opacity would fade the tooltip's text with the dot */
+.timeline-dot.status-tomorrow:not(:hover):not(.active) {
+    opacity: 0.45;
+}
+
 /* Grazing: half filled in the portion colour, the meal still coming out.
    The fill rules above set background on .is-past, so this needs the same weight */
 .timeline-dot.is-past.status-grazing,
