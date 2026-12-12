@@ -2250,7 +2250,7 @@ class TestGraze(TempCwd):
              self.assertLogs('petfeedr', 'INFO') as logs:
             self.assertTrue(feeder_core.run_graze('medium', '17:30', '17:30', sleep=fake_sleep))
 
-        self.assertEqual(jiggles, [True, False, True, False])
+        self.assertEqual(jiggles, [True, True, True, True])  # 12-11: unjiggled pulses dropped nothing live
         self.assertEqual(sleeps, [600.0, 600.0, 600.0])  # first pulse at the slot, last at +30 min
         self.assertEqual(lock_free, [True, True, True])
         completed = [l for l in logs.output if 'Feeding completed' in l]
