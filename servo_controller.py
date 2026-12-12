@@ -26,9 +26,11 @@ DEFAULT_PORTION = 'small'
 # Bench test 2026-11-14 (kitchen scale, ½-cup portions): 4 × 50-step pulses
 # with a jiggle every 2nd weighed 51.8 g against 51.7–56.8 g for a regular
 # feed; with no jiggle, 40.3 g. The backward jiggle moves food, not just
-# jams, so a graze keeps the regular ratio of one jiggle per BASE_STEPS.
+# jams. Live (12-11): with pulses 30 min apart, the unjiggled 2nd pulse of a
+# small graze often dropped nothing, so every pulse jiggles. Net forward
+# steps per pulse are unchanged (40 back, 90 forward = 50).
 GRAZE_PULSE_STEPS = 50
-GRAZE_JIGGLE_EVERY = BASE_STEPS // GRAZE_PULSE_STEPS
+GRAZE_JIGGLE_EVERY = 1
 GRAZE_SPAN_S = 1800
 
 
