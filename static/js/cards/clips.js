@@ -8,9 +8,19 @@ import { $, $$, html, setHTML, reducedMotion } from '../dom.js';
 import { getState } from '../store.js';
 import { requestUnlock } from './lock.js';
 import { showToast } from '../toast.js';
+import { reelStep } from '../history-model.js';
 
-// Frames are 0.5 s apart; shown at twice that rate, a 40 s clip plays in 20 s
-const FRAME_MS = 250;
+// Frames are 0.5 s apart. A speed is how many frames each tick steps over and
+// how long a tick lasts: 16× shows every 4th frame (2 s of real time) per
+// 125 ms, so a day's reel glances by in about half a minute; ½× is for
+// looking at something. The speed button cycles through them in this order.
+const SPEEDS = [
+    { label: '16×', words: '16 times', stride: 4, ms: 125 },
+    { label: '2×', words: 'double', stride: 1, ms: 250 },
+    { label: '½×', words: 'half', stride: 1, ms: 1000 },
+];
+const REEL_SPEED = 0;
+const CLIP_SPEED = 1;   // a single clip keeps the 2× it always had
 
 let timeline = null;   // the latest timeline state, for the active dot's clips
 let player = null;     // { clip, frames: [Image], index, timer }
@@ -91,7 +101,12 @@ function show(index) {
     const { clip, start } = player.segments[n];
     const img = $('#clip-frame');
     img.src = frame(index).src;
-    for (let i = index + 1; i < Math.min(index + PREFETCH, player.frames.length); i++) frame(i);
+    // Ahead by the frames playback will actually show at this speed
+    for (let i = index, k = 0; k < PREFETCH; k++) {
+        i = nextIndex(i);
+        if (i === null) break;
+        frame(i);
+    }
     $('#clip-scrub').value = index;
     const reel = player.segments.length > 1;
     const caption = index - start < clip.landed ? 'Before the food lands' : 'After the food lands';
@@ -108,6 +123,13 @@ function show(index) {
     }
 }
 
+// The frame after `index` at the current speed, or null at the end. A step
+// never jumps past the start of the next clip, so each clip opens on its
+// first frame
+function nextIndex(index) {
+    return reelStep(player.segments.map(s => s.start), player.frames.length, index, SPEEDS[player.speed].stride);
+}
+
 function setPlaying(playing) {
     clearInterval(player.timer);
     player.timer = null;
@@ -116,16 +138,25 @@ function setPlaying(playing) {
     button.setAttribute('aria-pressed', String(playing));
     if (!playing) return;
     // Play again from the start once it has run out
-    if (player.index >= player.frames.length - 1) show(0);
+    if (nextIndex(player.index) === null) show(0);
     player.timer = setInterval(() => {
-        const next = player.index + 1;
-        if (next >= player.frames.length) {
+        const next = nextIndex(player.index);
+        if (next === null) {
             setPlaying(false);
             return;
         }
         // A frame still downloading holds the flipbook rather than flashing blank
         if (frame(next).complete) show(next);
-    }, FRAME_MS);
+    }, SPEEDS[player.speed].ms);
+}
+
+function setSpeed(speed) {
+    player.speed = speed;
+    const { label, words } = SPEEDS[speed];
+    const button = $('#clip-speed');
+    button.textContent = label;
+    button.setAttribute('aria-label', `Speed: ${words}. Tap to change`);
+    if (player.timer) setPlaying(true);   // the new tick takes over at once
 }
 
 function openFlipbook(clips, title) {
@@ -135,7 +166,9 @@ function openFlipbook(clips, title) {
         total += clip.frames;
         return seg;
     });
-    player = { segments, frames: new Array(total).fill(null), index: 0, timer: null, chapter: null };
+    player = { segments, frames: new Array(total).fill(null), index: 0, timer: null, chapter: null,
+               speed: CLIP_SPEED };
+    setSpeed(clips.length > 1 ? REEL_SPEED : CLIP_SPEED);
     $('#clip-title').textContent = title;
     $('#clip-scrub').max = total - 1;
     const chapters = $('#clip-chapters');
@@ -207,6 +240,7 @@ export function initClips() {
 
     const dialog = $('#clip-player');
     $('#clip-play').addEventListener('click', () => setPlaying(!player.timer));
+    $('#clip-speed').addEventListener('click', () => setSpeed((player.speed + 1) % SPEEDS.length));
     $('#clip-scrub').addEventListener('input', e => {
         setPlaying(false);
         show(Number(e.target.value));

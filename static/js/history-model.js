@@ -291,3 +291,13 @@ export function recentDays(now = new Date(), count = 7) {
     }
     return days;
 }
+
+// The reel's next frame: `stride` frames on (a fast speed skips some), but
+// never past the start of the next clip, so each clip opens on its first
+// frame. `starts` is each clip's first index; null at the end.
+export function reelStep(starts, total, index, stride) {
+    let next = index + stride;
+    const following = starts.find(s => s > index);
+    if (following !== undefined && next > following) next = following;
+    return next < total ? next : null;
+}
