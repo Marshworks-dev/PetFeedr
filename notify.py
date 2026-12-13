@@ -16,9 +16,11 @@ from DRV8825 import SIMULATION_MODE
 log = logging.getLogger('petfeedr')
 
 PUSHOVER_URL = 'https://api.pushover.net/1/messages.json'
+# Pushover's stock sound grated (12-13); one of its built-in names
+ALERT_SOUND = 'magic'
 
 
-def send(message, title='PetFeedr', priority=0):
+def send(message, title='PetFeedr', priority=0, sound=ALERT_SOUND):
     """Send a Pushover notification. Returns True on success, False if
     suppressed, unconfigured, or the request failed."""
     # Dev machines can have real Pushover creds in the shell env — a sim
@@ -40,6 +42,7 @@ def send(message, title='PetFeedr', priority=0):
             'title': title,
             'message': message,
             'priority': priority,
+            'sound': sound,
         }).encode()
         with urllib.request.urlopen(PUSHOVER_URL, data=data, timeout=5) as resp:
             if resp.status == 200:

@@ -306,6 +306,21 @@ class TestFailureHandling(TempCwd):
             self.assertTrue(notify.send("test"))
             mock_open.assert_called_once()
 
+    def test_send_uses_alert_sound_unless_given_one(self):
+        import notify
+        import urllib.parse
+        from unittest.mock import MagicMock
+        resp = MagicMock()
+        resp.__enter__.return_value.status = 200
+        with patch.dict(os.environ, {'PUSHOVER_TOKEN': 'x', 'PUSHOVER_USER': 'y',
+                                     'PETFEEDR_NOTIFY_IN_SIM': 'true'}), \
+             patch('notify.SIMULATION_MODE', True), \
+             patch('notify.urllib.request.urlopen', return_value=resp) as mock_open:
+            notify.send("alert")
+            notify.send("fed", sound='gamelan')
+        sent = [urllib.parse.parse_qs(c.kwargs['data'].decode())['sound'] for c in mock_open.call_args_list]
+        self.assertEqual(sent, [['magic'], ['gamelan']])
+
     def test_feed_pet_failure_returns_false_and_notifies(self):
         with patch('feeder_core.trigger_servo', side_effect=RuntimeError("jam")), \
              patch('feeder_core.notify.send') as mock_send:
