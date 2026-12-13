@@ -3013,6 +3013,33 @@ body:has(.bowl-full[open]) { overflow: hidden; }
     font-size: var(--fs-sm);
 }
 
+/* The digest's reel: a row of meals to jump between, scrolling sideways */
+.clip-chapters {
+    display: flex;
+    gap: 0.5rem;
+    overflow-x: auto;
+    padding: 0 0.9rem 0.9rem;
+}
+.clip-chapters[hidden] { display: none; }
+
+.clip-chapter {
+    flex: none;
+    min-height: 44px;
+    padding: 0 0.75rem;
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    border-radius: var(--radius-md);
+    background: none;
+    color: #fff;
+    font: inherit;
+    font-size: var(--fs-sm);
+    cursor: pointer;
+}
+.clip-chapter[aria-current="true"] {
+    border-color: #fff;
+    background: rgba(255, 255, 255, 0.18);
+    font-weight: 600;
+}
+
 /* ===== Passcode lock ===== */
 .lock-icon { display: none; }
 .lock-toggle[data-state="locked"] .icon-locked,

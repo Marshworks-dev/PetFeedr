@@ -7,6 +7,7 @@
 import { $, $$, html, setHTML, reducedMotion } from '../dom.js';
 import { getState } from '../store.js';
 import { requestUnlock } from './lock.js';
+import { showToast } from '../toast.js';
 
 // Frames are 0.5 s apart; shown at twice that rate, a 40 s clip plays in 20 s
 const FRAME_MS = 250;
@@ -63,15 +64,48 @@ function frameUrl(clip, i) {
     return `/camera/clips/${encodeURIComponent(clip.id)}/${i}.jpg`;
 }
 
+// A reel is a day's clips back to back, so frames load as they come up
+// rather than hundreds at once
+const PREFETCH = 12;
+
+function segmentAt(index) {
+    const { segments } = player;
+    let n = segments.length - 1;
+    while (n > 0 && segments[n].start > index) n--;
+    return n;
+}
+
+function frame(index) {
+    if (!player.frames[index]) {
+        const seg = player.segments[segmentAt(index)];
+        const img = new Image();
+        img.src = frameUrl(seg.clip, index - seg.start);
+        player.frames[index] = img;
+    }
+    return player.frames[index];
+}
+
 function show(index) {
-    const { clip, frames } = player;
     player.index = index;
+    const n = segmentAt(index);
+    const { clip, start } = player.segments[n];
     const img = $('#clip-frame');
-    img.src = frames[index].src;
+    img.src = frame(index).src;
+    for (let i = index + 1; i < Math.min(index + PREFETCH, player.frames.length); i++) frame(i);
     $('#clip-scrub').value = index;
-    const caption = index < clip.landed ? 'Before the food lands' : 'After the food lands';
-    $('#clip-caption').textContent = caption;
+    const reel = player.segments.length > 1;
+    const caption = index - start < clip.landed ? 'Before the food lands' : 'After the food lands';
+    $('#clip-caption').textContent = reel ? `${clip.title} · ${caption}` : caption;
     img.alt = `Camera view of the feeding bowl, ${clip.title}, ${caption.toLowerCase()}`;
+    if (reel && player.chapter !== n) {
+        player.chapter = n;
+        for (const b of $$('#clip-chapters [data-chapter]')) {
+            const current = Number(b.dataset.chapter) === n;
+            b.setAttribute('aria-current', String(current));
+            // Playback walks along the row; keep the playing meal in view
+            if (current) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+    }
 }
 
 function setPlaying(playing) {
@@ -90,30 +124,69 @@ function setPlaying(playing) {
             return;
         }
         // A frame still downloading holds the flipbook rather than flashing blank
-        if (player.frames[next].complete) show(next);
+        if (frame(next).complete) show(next);
     }, FRAME_MS);
 }
 
-// Also opened from the bowl history (cards/history.js), over its dialog
-export function openClip(clip) {
-    const frames = Array.from({ length: clip.frames }, (_, i) => {
-        const img = new Image();
-        img.src = frameUrl(clip, i);
-        return img;
+function openFlipbook(clips, title) {
+    let total = 0;
+    const segments = clips.map(clip => {
+        const seg = { clip, start: total };
+        total += clip.frames;
+        return seg;
     });
-    player = { clip, frames, index: 0, timer: null };
-    $('#clip-title').textContent = clip.title;
-    const scrub = $('#clip-scrub');
-    scrub.max = clip.frames - 1;
+    player = { segments, frames: new Array(total).fill(null), index: 0, timer: null, chapter: null };
+    $('#clip-title').textContent = title;
+    $('#clip-scrub').max = total - 1;
+    const chapters = $('#clip-chapters');
+    chapters.hidden = clips.length < 2;
+    setHTML(chapters, clips.length < 2 ? html`` : html`${clips.map((c, n) => html`
+        <button type="button" class="clip-chapter" data-chapter="${n}" aria-current="false"
+            aria-label="Jump to ${c.title}">${c.short || c.title}</button>`)}`);
     $('#clip-player').showModal();
     // Reduced motion: no flipbook until asked; open on the food that landed
     if (reducedMotion()) {
-        show(Math.min(clip.landed, clip.frames - 1));
+        show(Math.min(clips[0].landed, clips[0].frames - 1));
         setPlaying(false);
     } else {
         show(0);
         setPlaying(true);
     }
+}
+
+// Also opened from the bowl history (cards/history.js), over its dialog
+export function openClip(clip) {
+    openFlipbook([clip], clip.title);
+}
+
+// The daily digest's link: /#reel=<window end>. The day's clips play back
+// to back with one scrubber; a meal's button jumps to its clip
+const REEL_LINK = /^#reel=(\d{4}-\d{2}-\d{2}T\d{6})$/;
+
+export async function openReelLink() {
+    const m = REEL_LINK.exec(location.hash);
+    if (!m) return;
+    // Off the address, so a reload or the next poll doesn't reopen it
+    history.replaceState(null, '', location.pathname + location.search);
+    const url = `/api/camera/reel?end=${encodeURIComponent(m[1])}`;
+    const get = () => fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    if (isLocked() && !(await requestUnlock())) return;
+    let resp;
+    try {
+        resp = await get();
+        if (resp.status === 401) {
+            if (!(await requestUnlock(true))) return;
+            resp = await get();
+        }
+    } catch {
+        showToast("Couldn't reach the feeder for the reel", 'error');
+        return;
+    }
+    const body = await resp.json().catch(() => null);
+    const clips = body?.data?.clips || [];
+    if (!resp.ok || !body?.success) showToast("Couldn't load the reel", 'error');
+    else if (!clips.length) showToast('No feed clips from that day');
+    else openFlipbook(clips, 'Last 24 hours of meals');
 }
 
 export function initClips() {
@@ -138,13 +211,18 @@ export function initClips() {
         setPlaying(false);
         show(Number(e.target.value));
     });
+    $('#clip-chapters').addEventListener('click', e => {
+        const button = e.target.closest('[data-chapter]');
+        const seg = button && player?.segments[Number(button.dataset.chapter)];
+        if (seg) show(seg.start);
+    });
     $('#clip-close').addEventListener('click', () => dialog.close());
     dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
     dialog.addEventListener('close', () => {
         if (!player) return;
         clearInterval(player.timer);
         // Stop any frames still downloading
-        for (const img of player.frames) img.src = '';
+        for (const img of player.frames) if (img) img.src = '';
         player = null;
     });
 }

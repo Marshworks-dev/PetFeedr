@@ -2770,7 +2770,7 @@ class TestCamera(CameraCase):
     def test_camera_code_is_apart_from_the_feed_path(self):
         from pathlib import Path
         repo = Path(self.camera.__file__).parent
-        for module in ('camera.py', 'bowl_watch.py', 'bowl_history.py'):
+        for module in ('camera.py', 'bowl_watch.py', 'bowl_history.py', 'digest.py'):
             source = (repo / module).read_text()
             self.assertNotIn('STATE_LOCK', source, module)
             self.assertNotIn('feeder_core', source, module)
@@ -2779,6 +2779,7 @@ class TestCamera(CameraCase):
             self.assertNotIn('camera', source, feed_module)
             self.assertNotIn('bowl_watch', source, feed_module)
             self.assertNotIn('bowl_history', source, feed_module)
+            self.assertNotIn('digest', source, feed_module)
 
 
 class TestMicOff(unittest.TestCase):
@@ -3988,7 +3989,9 @@ class TestCameraHistoryGate(PasscodeCase):
 
     def _private_urls(self):
         today = date.today().isoformat()
-        return [f'/api/camera/day/{today}', f'/camera/frame/{today}T083000.jpg',
+        # The first two answer 200 once unlocked; the rest 404 (no such file)
+        return [f'/api/camera/day/{today}', f'/api/camera/reel?end={today}T000000',
+                f'/camera/frame/{today}T083000.jpg',
                 '/camera/clips/2026-11-15T153001/0.jpg', f'/camera/preview/{today}T083000.jpg']
 
     def test_with_no_passcode_the_history_is_open(self):
@@ -4008,8 +4011,9 @@ class TestCameraHistoryGate(PasscodeCase):
     def test_unlocked_device_sees_the_history(self):
         self.passcode.set_passcode('4821')
         self.assertEqual(self.client.post('/unlock', data={'passcode': '4821'}, headers=self.json).status_code, 200)
-        self.assertEqual(self.client.get(self._private_urls()[0]).status_code, 200)
-        for url in self._private_urls()[1:]:
+        for url in self._private_urls()[:2]:
+            self.assertEqual(self.client.get(url).status_code, 200)
+        for url in self._private_urls()[2:]:
             self.assertEqual(self.client.get(url).status_code, 404)   # through the gate; no such file
 
     def test_a_doubled_slash_or_odd_spelling_is_still_gated(self):

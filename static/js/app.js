@@ -16,7 +16,7 @@ import { initFeedPanel } from './cards/feedpanel.js';
 import { watchPours } from './pour.js';
 import { initCamera, renderCamera } from './cards/camera.js';
 import { initHistory, renderHistoryLock } from './cards/history.js';
-import { initClips, renderClips, renderClipsLock, clipPlayerOpen } from './cards/clips.js';
+import { initClips, renderClips, renderClipsLock, clipPlayerOpen, openReelLink } from './cards/clips.js';
 import { initLock, renderLock } from './cards/lock.js';
 import { initSheet, renderSheet } from './cards/sheet.js';
 import { renderFooter, setOffline } from './cards/footer.js';
@@ -122,6 +122,10 @@ function start() {
     if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js', { scope: '/' });
     }
+
+    // Tapping the morning digest opens /#reel=…; a tab already open gets a hashchange
+    openReelLink();
+    window.addEventListener('hashchange', openReelLink);
 }
 
 start();

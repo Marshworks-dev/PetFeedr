@@ -13,6 +13,7 @@ from feeder_core import (STATE_LOCK, ensure_today, generate_todays_schedule,
                          log, setup_logging)
 from DRV8825 import SIMULATION_MODE
 import camera
+import digest
 import web_interface
 
 
@@ -27,6 +28,11 @@ def run():
         camera.start()
     except Exception:
         log.exception("Camera thread failed to start")
+    # The morning digest: reads the journal and clips, never the motor
+    try:
+        digest.start()
+    except Exception:
+        log.exception("Digest thread failed to start")
 
     log.info("Loading today's feeding schedule.")
 

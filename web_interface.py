@@ -10,6 +10,7 @@ from flask import Flask, Response, request, render_template, jsonify, send_file
 
 import bowl_history
 import camera
+import digest
 from feeder_core import feed_pet, STATE_LOCK, log, setup_logging
 from feeding_stats import day_feedings, PORTION_CUPS
 import manual_limit
@@ -187,6 +188,18 @@ def camera_day(date_str):
     if day is None:
         return jsonify({'success': False, 'error': 'Pick a day in the last 7 days (YYYY-MM-DD)'}), 400
     return jsonify({'success': True, 'data': bowl_history.day_view(day)})
+
+
+@app.route('/api/camera/reel')
+def camera_reel():
+    """The daily digest's reel: the feed clips of the 24 h ending at ?end=
+    (a clip-id-shaped time; now when absent). Behind the unlock like every
+    /api/camera/ read; the clip list comes from the server's own folder."""
+    raw = request.args.get('end')
+    end = datetime.now() if raw is None else digest.parse_end(raw)
+    if end is None:
+        return jsonify({'success': False, 'error': 'Not a reel in the last 14 days'}), 400
+    return jsonify({'success': True, 'data': digest.reel(end)})
 
 
 @app.route('/feed', methods=['POST'])
