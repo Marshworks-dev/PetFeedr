@@ -14,6 +14,8 @@ import schedule_store
 CAP_FRACTION = 0.5
 CAP_FLOOR_CUPS = 0.75
 COOLDOWN_S = 60
+# Unjam's own cooldown: long enough to see on the camera whether a rock worked
+UNJAM_COOLDOWN_S = 120
 
 
 def allowance_cups():

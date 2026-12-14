@@ -11,10 +11,10 @@ from flask import Flask, Response, request, render_template, jsonify, send_file
 import bowl_history
 import camera
 import digest
-from feeder_core import feed_pet, STATE_LOCK, log, setup_logging
+from feeder_core import feed_pet, unjam, STATE_LOCK, log, setup_logging
 from feeding_stats import day_feedings, PORTION_CUPS
 import manual_limit
-from servo_controller import PORTION_SIZES, DEFAULT_PORTION
+from servo_controller import PORTION_SIZES, DEFAULT_PORTION, UNJAM_PORTION
 from responses import wants_json, error_response, success_response
 from schedule_routes import schedule_bp
 from lock_routes import lock_bp, require_unlock, porch_feed
@@ -25,6 +25,8 @@ MAX_REFILL_LBS = 50  # sanity bound — a typo like 700 would wreck the cups-per
 # Cooldown between manual feeds (limits live in manual_limit.py). Monotonic
 # stamp; in-memory is fine — a restart is a natural reset
 _last_manual_feed = None
+# Same, for /unjam's own cooldown
+_last_unjam = None
 
 # Configurable port - default 5000, override with PETFEEDR_PORT env var
 WEB_PORT = int(os.environ.get('PETFEEDR_PORT', 5000))
@@ -227,13 +229,9 @@ def trigger_feeding():
         if since_last is not None and since_last < manual_limit.COOLDOWN_S:
             return error_response(
                 f'Just fed — try again in {int(manual_limit.COOLDOWN_S - since_last) + 1}s', 429)
-        manual_cups = manual_limit.used_today_cups()
-        allowance = manual_limit.allowance_cups()
-        if manual_cups + PORTION_CUPS[portion] > allowance:
-            log.warning(f"Manual feed refused: {manual_cups:g} of {allowance:g} manual cups used today")
-            return error_response(
-                f'Manual limit reached — {manual_cups:g} of {allowance:g} cups used today '
-                '(resets at midnight)', 429)
+        refused = _over_manual_cap(PORTION_CUPS[portion], 'Manual feed')
+        if refused:
+            return refused
 
         # No separate "Manual feeding triggered" line — the servo's completed
         # line carries the source, and a second line would double-count in stats
@@ -244,6 +242,43 @@ def trigger_feeding():
     if ok:
         return success_response(f'Dispensed {portion} portion')
     return error_response('Feeding failed — check the feeder', 500)
+
+
+def _over_manual_cap(cups, what):
+    """The 429 for an extra that would pass today's manual cap, else None.
+    Caller holds STATE_LOCK, so the check and the dispense can't be raced."""
+    manual_cups = manual_limit.used_today_cups()
+    allowance = manual_limit.allowance_cups()
+    if manual_cups + cups <= allowance:
+        return None
+    log.warning(f"{what} refused: {manual_cups:g} of {allowance:g} manual cups used today")
+    return error_response(
+        f'Manual limit reached — {manual_cups:g} of {allowance:g} cups used today '
+        '(resets at midnight)', 429)
+
+
+@app.route('/unjam', methods=['POST'])
+def unjam_wheel():
+    """Rock the paddle wheel to free a wedged kernel. It drops about a
+    tiny's worth, so it counts against the manual cap like one, with its
+    own cooldown. The Porch key doesn't open it (lock_routes.porch_feed is
+    /feed only)."""
+    global _last_unjam
+    with STATE_LOCK:
+        since_last = None if _last_unjam is None else time.monotonic() - _last_unjam
+        if since_last is not None and since_last < manual_limit.UNJAM_COOLDOWN_S:
+            return error_response(
+                f'Just rocked it — try again in {int(manual_limit.UNJAM_COOLDOWN_S - since_last) + 1}s', 429)
+        refused = _over_manual_cap(PORTION_CUPS[UNJAM_PORTION], 'Unjam')
+        if refused:
+            return refused
+        ok = unjam()
+        if ok:
+            _last_unjam = time.monotonic()
+
+    if ok:
+        return success_response('Rocked the wheel — watch the bowl')
+    return error_response('Unjam failed — check the feeder', 500)
 
 
 @app.route('/refill', methods=['POST'])

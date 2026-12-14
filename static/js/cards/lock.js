@@ -144,6 +144,7 @@ export function initLock() {
     gate($('.feed-circle-btn'), ['pointerdown', 'keydown'], null);
     gate($('#edit-schedule-btn'), ['click'], () => $('#edit-schedule-btn').click());
     gate($('#refill-toggle'), ['click'], () => $('#refill-toggle').click());
+    gate($('#unjam-btn'), ['click'], () => $('#unjam-btn').click());
     // Anything else the server refuses as locked asks here and is sent again
     setUnlocker(() => requestUnlock(true));
 }

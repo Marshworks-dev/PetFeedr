@@ -24,10 +24,11 @@ LOG_PREFIX = r'^(?P<date>\d{4}-\d{2}-\d{2}) (?P<time>\d{2}:\d{2}:\d{2})(?:,\d+)?
 COMPLETED_RE = re.compile(LOG_PREFIX +
                           r'(?:\[SIM\] )?(?:✅ )?Feeding completed in [\d.]+s '
                           r'\((?P<portion>\w+) portion(?:, (?P<source>\w+))?\)')
-# Feeds someone asked for on top of the schedule: from this page, or from
-# Porch (a household companion page, one small a day). Both count toward
+# Feeds someone asked for on top of the schedule: from this page, from
+# Porch (a household companion page, one small a day), or an unjam (the
+# rock that frees the paddle wheel drops a tiny's worth). All count toward
 # the daily extras cap and show as manual in the stats
-EXTRA_SOURCES = ('manual', 'porch')
+EXTRA_SOURCES = ('manual', 'porch', 'unjam')
 # Failures are logged by feed_pet; parsed separately so they never count as food dispensed
 FAILED_RE = re.compile(LOG_PREFIX +
                        r'Feeding failed \((?P<portion>\w+) portion, (?P<source>\w+)\)')

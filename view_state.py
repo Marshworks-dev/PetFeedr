@@ -129,7 +129,7 @@ def _timeline(ctx):
     extras = [{'key': x['key'], 'time': x['time_12h'], 'portion': x['portion'],
                'pct': round((x['time_minutes'] - start) / span * 100, 3) if span > 0 else 50,
                'label': f"{x['time_12h']}, extra {x['portion']} feed"
-                        + (' from the porch' if x['source'] == 'porch' else ''),
+                        + {'porch': ' from the porch', 'unjam': ' from an unjam'}.get(x['source'], ''),
                **_clips([{'ts': x['ts'], 'event': 'dispense'}], x['time_12h'])}
               for x in ctx.get('timeline_extras', [])]
     return {'start': start, 'end': end, 'hours': ctx['timeline_hours'], 'slots': slots,

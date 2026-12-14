@@ -15,8 +15,9 @@ import threading
 import time
 from logging.handlers import TimedRotatingFileHandler
 from datetime import datetime, timedelta, date
-from servo_controller import (trigger_servo, trigger_pulse, log_completed, graze_pulse_count,
-                              DEFAULT_PORTION, GRAZE_JIGGLE_EVERY, GRAZE_SPAN_S)
+from servo_controller import (trigger_servo, trigger_pulse, trigger_unjam, log_completed,
+                              graze_pulse_count, DEFAULT_PORTION, GRAZE_JIGGLE_EVERY, GRAZE_SPAN_S,
+                              UNJAM_PORTION, UNJAM_SOURCE)
 from DRV8825 import on_raspberry_pi
 from feeding_stats import (PORTION_CUPS, COMPLETED_RE, parse_weekly_stats,
                            calculate_consumption_rate, read_all_log_lines)
@@ -88,7 +89,10 @@ def feed_pet(portion=DEFAULT_PORTION, source='scheduled', base_time=None, schedu
     """
     with STATE_LOCK:
         try:
-            duration = trigger_servo(portion=portion, source=source)
+            if source == UNJAM_SOURCE:
+                duration = trigger_unjam()
+            else:
+                duration = trigger_servo(portion=portion, source=source)
         except Exception as e:
             _record_failure(e, portion, source, base_time, scheduled_for)
             return False
@@ -99,6 +103,14 @@ def feed_pet(portion=DEFAULT_PORTION, source='scheduled', base_time=None, schedu
                       base_time=base_time, scheduled_for=scheduled_for,
                       hopper_cups=hopper_cups, late_by_min=late_by_min)
         return True
+
+
+def unjam():
+    """Rock the paddle wheel free (servo_controller.trigger_unjam). Goes
+    through feed_pet because the rock drops food: it's locked, counted as a
+    tiny, journaled as a dispense (so it gets a clip like any feed), pages on a
+    motor error like any feed. Returns True on success."""
+    return feed_pet(portion=UNJAM_PORTION, source=UNJAM_SOURCE)
 
 
 def _record_failure(error, portion, source, base_time, scheduled_for):
@@ -457,7 +469,7 @@ def slot_outcome(actual_time, today, todays_events, log_lines):
     for line in log_lines:
         m = COMPLETED_RE.match(line.strip())
         # Only a scheduled dispense (or a legacy line with no source) can be
-        # a slot's meal. An extra (manual, porch) near a slot isn't, and a
+        # a slot's meal. An extra (manual, porch, unjam) near a slot isn't, and a
         # graze's line lands GRAZE_SPAN_S after its own slot, which its
         # pulse lines already match
         if not m or m['date'] != today.isoformat() or m['source'] not in (None, 'scheduled'):

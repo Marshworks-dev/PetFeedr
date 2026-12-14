@@ -94,6 +94,12 @@
                         <div class="portion-description" id="portion-desc"></div>
                         <div class="extras-chip" id="extras-chip"></div>
                     </form>
+                    {# A plain tap, unlike Feed's hold: a stray tap costs a tiny at most,
+                       and the cap and a 2-minute cooldown bound it server-side #}
+                    <div class="unjam">
+                        <button type="button" class="btn btn-secondary" id="unjam-btn">Unjam</button>
+                        <p class="unjam-note">Rocks the wheel to free stuck food. Drops a little.</p>
+                    </div>
                     <div class="hopper-info" id="hopper-body"></div>
                     <div class="hopper-refill">
                         <button type="button" class="btn btn-secondary" id="refill-toggle">I refilled it</button>

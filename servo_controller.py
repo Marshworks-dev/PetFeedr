@@ -10,6 +10,19 @@ log = logging.getLogger('petfeedr')
 BASE_STEPS = 100
 AGITATION_STEPS = 40
 
+# Seconds per half step pulse, for every move. A stepper has more torque at a
+# low step rate: on 12-14 a kernel wedged in the paddle wheel stalled the
+# motor at 0.0005 s (food stopped, the motor "slipped"), and a rock at 0.002 s
+# freed it. Step counts set the portion, so slowing down doesn't change it.
+STEP_DELAY = 0.002
+
+# Unjam: rock backward then forward by this much (±11° at 1/16 microstepping),
+# net zero. The 12-14 test at this size dropped ~60 kernels at once, so an
+# unjam is logged as a tiny and counts like one.
+UNJAM_STEPS = 100
+UNJAM_PORTION = 'tiny'
+UNJAM_SOURCE = 'unjam'
+
 # Portion sizes defined as number of dispense cycles
 # Each cycle dispenses ~1/4 cup for consistency
 PORTION_SIZES = {
@@ -77,10 +90,31 @@ def trigger_pulse(jiggle):
         Motor1 = _motor()
         extra = AGITATION_STEPS if jiggle else 0
         if jiggle:
-            Motor1.TurnStep(Dir='backward', steps=AGITATION_STEPS, stepdelay=0.0005)
+            Motor1.TurnStep(Dir='backward', steps=AGITATION_STEPS, stepdelay=STEP_DELAY)
             time.sleep(0.1)
-        Motor1.TurnStep(Dir='forward', steps=GRAZE_PULSE_STEPS + extra, stepdelay=0.0005)
+        Motor1.TurnStep(Dir='forward', steps=GRAZE_PULSE_STEPS + extra, stepdelay=STEP_DELAY)
         return time.time() - start_time
+    finally:
+        if Motor1:
+            Motor1.Stop()
+
+
+def trigger_unjam():
+    """Rock the paddle wheel backward then forward by UNJAM_STEPS, slowly,
+    so a wedged kernel can fall out. Logs its completed line as a tiny
+    tagged unjam (the rock drops food). Errors propagate to feed_pet; the
+    motor is de-energized either way. Returns the elapsed seconds."""
+    start_time = time.time()
+    Motor1 = None
+    try:
+        Motor1 = _motor()
+        log.info(f"Unjam: rocking the wheel ±{UNJAM_STEPS} steps")
+        Motor1.TurnStep(Dir='backward', steps=UNJAM_STEPS, stepdelay=STEP_DELAY)
+        time.sleep(0.3)
+        Motor1.TurnStep(Dir='forward', steps=UNJAM_STEPS, stepdelay=STEP_DELAY)
+        elapsed = time.time() - start_time
+        log_completed(elapsed, UNJAM_PORTION, UNJAM_SOURCE)
+        return elapsed
     finally:
         if Motor1:
             Motor1.Stop()
@@ -91,7 +125,7 @@ def trigger_servo(portion='small', source='scheduled'):
 
     Args:
         portion: Size of portion to dispense ('tiny', 'small', 'medium', 'large')
-        source: 'scheduled' or 'manual' — recorded in the completed log
+        source: 'scheduled', 'manual' or 'porch' — recorded in the completed log
             line, which is the single source of truth for feeding stats
 
     Larger portions are dispensed as multiple cycles of the base unit
@@ -124,12 +158,12 @@ def trigger_servo(portion='small', source='scheduled'):
                 log.info(f"  Cycle {cycle + 1}/{num_cycles}")
             
             # 1. Agitation: Rotate backward slightly to dislodge any jams
-            Motor1.TurnStep(Dir='backward', steps=AGITATION_STEPS, stepdelay=0.0005)
+            Motor1.TurnStep(Dir='backward', steps=AGITATION_STEPS, stepdelay=STEP_DELAY)
             time.sleep(0.1)
 
             # 2. Dispense: Rotate forward (base steps + recover agitation)
             total_steps = BASE_STEPS + AGITATION_STEPS
-            Motor1.TurnStep(Dir='forward', steps=total_steps, stepdelay=0.0005)
+            Motor1.TurnStep(Dir='forward', steps=total_steps, stepdelay=STEP_DELAY)
             
             # Brief pause between cycles
             if cycle < num_cycles - 1:

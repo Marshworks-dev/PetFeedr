@@ -140,7 +140,7 @@ def meals(start, end):
                         partial=bool(event.get('partial')))
         elif kind == 'dispense':
             source = event.get('source')
-            suffix = {'manual': ' (manual)', 'porch': ' (Porch)'}.get(source, '')
+            suffix = {'manual': ' (manual)', 'porch': ' (Porch)', 'unjam': ' (unjam)'}.get(source, '')
             slot = _slot(event) if source == 'scheduled' else _hhmm(event['ts'])
             clip = camera.clip_id_for(event['ts']) if camera.clip_window(event) else None
             out.append({'label': f"{_clock(slot)} {portion}{suffix}", 'when': _clock(slot),

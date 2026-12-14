@@ -1786,6 +1786,19 @@ body {
     margin-top: 12px;
 }
 
+.unjam {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.unjam-note {
+    margin: 0;
+    font-size: var(--fs-sm);
+    color: var(--color-text-muted);
+}
+
 .refill-form {
     display: flex;
     flex-direction: column;
