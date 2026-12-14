@@ -69,8 +69,8 @@ class TestMeals(DigestCase):
         self.write_events(self.a_day())
         found = digest.meals(NOW - digest.WINDOW, NOW)
         self.assertEqual([m['label'] for m in found], [
-            '10:00 small graze · 2 pulses', '15:16 tiny (manual)', '16:30 small graze · 2 pulses',
-            '18:05 small (Porch)', '22:00 small graze · 2 pulses', '04:00 small graze · 2 pulses'])
+            '10:00 AM small graze · 2 pulses', '3:16 PM tiny (manual)', '4:30 PM small graze · 2 pulses',
+            '6:05 PM small (Porch)', '10:00 PM small graze · 2 pulses', '4:00 AM small graze · 2 pulses'])
         self.assertEqual(found[0]['clips'], [f'{D0}T100001', f'{D0}T103001'])
         self.assertEqual(found[1]['clips'], [f'{D0}T151647'])
         self.assertTrue(all(m['fed'] for m in found))
@@ -79,7 +79,7 @@ class TestMeals(DigestCase):
         rows = graze('06:00', D0) + graze('08:00', D1) + graze('10:00', D0)
         self.write_events(rows)
         self.assertEqual([m['label'] for m in digest.meals(NOW - digest.WINDOW, NOW)],
-                         ['10:00 small graze · 2 pulses'])
+                         ['10:00 AM small graze · 2 pulses'])
 
     def test_failures_missed_and_cut_short_grazes_say_so(self):
         self.write_events(graze('10:00', D0, pulses=1, cups=0.125, partial=True) + [
@@ -88,8 +88,8 @@ class TestMeals(DigestCase):
             {'ts': f'{D1}T04:00:01', 'event': 'graze_pulse', 'portion': 'small', 'scheduled_for': '04:00'}])
         found = digest.meals(NOW - digest.WINDOW, NOW)
         self.assertEqual([m['label'] for m in found], [
-            '10:00 small graze · 1 pulse · cut short', '16:30 small FAILED', '22:00 small missed',
-            '04:00 small graze · 1 pulse · in progress'])
+            '10:00 AM small graze · 1 pulse · cut short', '4:30 PM small FAILED', '10:00 PM small missed',
+            '4:00 AM small graze · 1 pulse · in progress'])
         self.assertEqual([m['fed'] for m in found], [True, False, False, False])
 
     def test_simulated_feeds_never_show_on_a_real_feeder(self):
@@ -103,7 +103,13 @@ class TestMeals(DigestCase):
             f.write('{"ts": "garbage", "event": "dispense"}\nnot json\n'
                     + json.dumps(graze('10:00', D0)[0]) + '\n')
         found = digest.meals(NOW - digest.WINDOW, NOW)
-        self.assertEqual([m['label'] for m in found], ['10:00 small graze · 1 pulse · in progress'])
+        self.assertEqual([m['label'] for m in found], ['10:00 AM small graze · 1 pulse · in progress'])
+
+
+class TestClock(unittest.TestCase):
+    def test_times_read_on_a_twelve_hour_clock(self):
+        self.assertEqual([digest._clock(t) for t in ('00:05', '04:00', '11:59', '12:00', '16:30', '23:00')],
+                         ['12:05 AM', '4:00 AM', '11:59 AM', '12:00 PM', '4:30 PM', '11:00 PM'])
 
 
 class TestMessage(DigestCase):
@@ -111,14 +117,14 @@ class TestMessage(DigestCase):
         self.write_events(graze('10:00', D0) + graze('16:30', D0))
         self.save_clip(f'{D0}T16:30:01')
         text = digest.message(digest.meals(NOW - digest.WINDOW, NOW))
-        self.assertEqual(text.splitlines(), ['10:00 small graze · 2 pulses · no video',
-                                             '16:30 small graze · 2 pulses', '2 meals · ½ cup'])
+        self.assertEqual(text.splitlines(), ['10:00 AM small graze · 2 pulses · no video',
+                                             '4:30 PM small graze · 2 pulses', '2 meals · ½ cup'])
 
     def test_a_day_without_meals_says_so(self):
         self.write_events([{'ts': f'{D0}T10:40:00', 'event': 'missed', 'portion': 'small',
                             'scheduled_for': '10:00'}])
         self.assertEqual(digest.message(digest.meals(NOW - digest.WINDOW, NOW)).splitlines(),
-                         ['10:00 small missed', 'No meals in the last 24 h'])
+                         ['10:00 AM small missed', 'No meals in the last 24 h'])
         self.write_events([])
         self.assertEqual(digest.message([]), 'No meals in the last 24 h')
 
@@ -262,9 +268,9 @@ class TestReel(DigestCase):
             self.save_clip(ts)
         data = digest.reel(NOW.replace(second=0))
         self.assertEqual([(c['id'], c['title'], c['short']) for c in data['clips']], [
-            (f'{D0}T100001', '10:00 small graze · pulse 1 of 2', '10:00 (1/2)'),
-            (f'{D0}T103001', '10:00 small graze · pulse 2 of 2', '10:00 (2/2)'),
-            (f'{D0}T151647', '15:16 tiny (manual)', '15:16')])
+            (f'{D0}T100001', '10:00 AM small graze · pulse 1 of 2', '10:00 AM (1/2)'),
+            (f'{D0}T103001', '10:00 AM small graze · pulse 2 of 2', '10:00 AM (2/2)'),
+            (f'{D0}T151647', '3:16 PM tiny (manual)', '3:16 PM')])
         self.assertEqual(data['clips'][0]['frames'], 67)
         self.assertEqual((data['start'], data['end']), ('2026-12-13T073000', '2026-12-14T073000'))
 

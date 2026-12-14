@@ -81,6 +81,12 @@ def _hhmm(ts):
     return ts[11:16]
 
 
+def _clock(hhmm):
+    """"16:30" -> "4:30 PM", spelled like the dashboard's times."""
+    h, m = int(hhmm[:2]), hhmm[3:5]
+    return f"{h % 12 or 12}:{m} {'AM' if h < 12 else 'PM'}"
+
+
 def _slot(event):
     """The slot a scheduled event belongs to, else the time it happened."""
     slot = event.get('scheduled_for')
@@ -106,7 +112,8 @@ def _window_events(start, end):
 
 
 def meals(start, end):
-    """The window's meals, oldest first: {'label', 'cups', 'fed', 'clips'}.
+    """The window's meals, oldest first: {'label', 'name', 'when', 'cups',
+    'fed', 'clips'} ('name' is the label without the pulse count).
     A graze is one meal however many pulses it had; its clips are the
     pulses'. Failures and missed slots are listed too, as not fed."""
     out = []
@@ -133,19 +140,22 @@ def meals(start, end):
                         partial=bool(event.get('partial')))
         elif kind == 'dispense':
             source = event.get('source')
-            suffix = {'manual': ' (manual)', 'porch': ' (Porch)'}.get(source, '')
+            suffix = {'manual': ' (manual)', 'porch': ' (Porch)', 'unjam': ' (unjam)'}.get(source, '')
             slot = _slot(event) if source == 'scheduled' else _hhmm(event['ts'])
             clip = camera.clip_id_for(event['ts']) if camera.clip_window(event) else None
-            out.append({'label': f"{slot} {portion}{suffix}", 'cups': float(event.get('cups') or 0),
-                        'fed': True, 'clips': [clip] if clip else []})
+            out.append({'label': f"{_clock(slot)} {portion}{suffix}", 'when': _clock(slot),
+                        'cups': float(event.get('cups') or 0), 'fed': True,
+                        'clips': [clip] if clip else []})
         else:
             word = 'FAILED' if kind == 'failure' else 'missed'
-            out.append({'label': f"{_slot(event)} {portion} {word}", 'cups': 0.0,
-                        'fed': False, 'clips': []})
+            out.append({'label': f"{_clock(_slot(event))} {portion} {word}",
+                        'when': _clock(_slot(event)), 'cups': 0.0, 'fed': False, 'clips': []})
     for meal in out:
         if meal.get('graze'):
             pulses = meal['pulses']
-            label = f"{meal['slot']} {meal['portion']} graze"
+            meal['when'] = _clock(meal['slot'])
+            meal['name'] = f"{meal['when']} {meal['portion']} graze"
+            label = meal['name']
             if pulses:
                 label += f" · {pulses} pulse{'s' if pulses != 1 else ''}"
             if meal['partial']:
@@ -153,8 +163,8 @@ def meals(start, end):
             elif not meal['fed']:
                 label += ' · in progress'
             meal['label'] = label
-    return [{'label': m['label'], 'cups': m['cups'], 'fed': m['fed'], 'clips': m['clips']}
-            for m in out]
+    return [{'label': m['label'], 'name': m.get('name', m['label']), 'when': m['when'],
+             'cups': m['cups'], 'fed': m['fed'], 'clips': m['clips']} for m in out]
 
 
 def message(found):
@@ -256,13 +266,12 @@ def parse_end(text, now=None):
 def reel(end):
     """The window's saved clips for the reel, oldest first: each
     {'id', 'frames', 'landed', 'title', 'short'}. Only clips the folder
-    holds. `short` labels the jump buttons ("10:00 (1/2)")."""
+    holds. `short` labels the jump buttons ("10:00 AM (1/2)")."""
     start = end - WINDOW
     clips = []
     for meal in meals(start, end):
         count = len(meal['clips'])
-        name = meal['label'].split(' · ')[0]   # "10:00 small graze", without the pulse count
-        when = name.split(' ')[0]
+        name, when = meal['name'], meal['when']   # "10:00 AM small graze", "10:00 AM"
         for n, clip_id in enumerate(meal['clips'], 1):
             info = camera.clip_info(clip_id)
             if info is None:

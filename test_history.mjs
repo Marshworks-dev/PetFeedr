@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     frameMinutes, tsMinutes, nearestFrame, feedMarks, blindStretches,
-    valueText, settle, recentDays, clock, pct,
+    valueText, settle, recentDays, clock, pct, reelStep,
 } from './static/js/history-model.js';
 
 const F = hhmm => `2026-11-26T${hhmm}00.jpg`;
@@ -270,4 +270,17 @@ test('previews load nearest the slider first', () => {
     assert.deepEqual(previewOrder(names, 10 * 60 + 25), [
         '2026-11-26T103000.jpg', '2026-11-26T100000.jpg', '2026-11-26T120000.jpg', '2026-11-26T080000.jpg']);
     assert.deepEqual(previewOrder(undefined, 0), []);
+});
+
+test('the reel steps by its stride but opens every clip on its first frame', () => {
+    const starts = [0, 67, 134];   // three 67-frame clips
+    assert.equal(reelStep(starts, 201, 0, 1), 1);
+    assert.equal(reelStep(starts, 201, 0, 4), 4);
+    assert.equal(reelStep(starts, 201, 64, 4), 67);    // would land on 68: the next clip starts at 67
+    assert.equal(reelStep(starts, 201, 66, 1), 67);
+    assert.equal(reelStep(starts, 201, 67, 4), 71);
+    assert.equal(reelStep(starts, 201, 196, 4), 200);
+    assert.equal(reelStep(starts, 201, 198, 4), null);   // past the last frame: the end
+    assert.equal(reelStep(starts, 201, 200, 1), null);
+    assert.equal(reelStep([0], 67, 60, 4), 64);          // one clip, no boundary
 });

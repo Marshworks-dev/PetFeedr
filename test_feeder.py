@@ -3137,6 +3137,156 @@ class TestFeedClipRoutes(CameraCase):
         self.assertEqual(out, {'clips': [], 'clip_note': None})
 
 
+class TestUnjam(TempCwd):
+    """A slow rock of the paddle wheel frees a wedged kernel (12-13, 12-14 jams).
+    It drops about a tiny's worth, so it counts as one."""
+
+    def setUp(self):
+        super().setUp()
+        import web_interface
+        import servo_controller
+        self.wi = web_interface
+        self.servo = servo_controller
+        for p in (patch.object(web_interface, '_last_unjam', None),
+                  patch.object(web_interface, '_last_manual_feed', None)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.client = web_interface.app.test_client()
+        self.json = {'Accept': 'application/json'}
+        with open('feeding_schedules.txt', 'w') as f:
+            f.write("04:00,small,fixed\n16:30,small,fixed\n")  # allowance: the 0.75 floor
+
+    def _moves(self, motor):
+        return [(c.kwargs['Dir'], c.kwargs['steps'], c.kwargs['stepdelay'])
+                for c in motor.return_value.TurnStep.call_args_list]
+
+    def _log_extra(self, portion, source, n=1):
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open('feeding_log.txt', 'a') as f:
+            for _ in range(n):
+                f.write(f"{stamp},1 - INFO - Feeding completed in 0.3s ({portion} portion, {source})\n")
+
+    # --- the motor
+
+    def test_every_move_steps_at_the_slow_rate_with_the_same_step_counts(self):
+        self.assertEqual(self.servo.STEP_DELAY, 0.002)
+        with patch('servo_controller._motor') as motor, patch('servo_controller.time.sleep'):
+            self.servo.trigger_servo('small', 'manual')
+        self.assertEqual(self._moves(motor), [('backward', 40, 0.002), ('forward', 140, 0.002)])
+        with patch('servo_controller._motor') as motor, patch('servo_controller.time.sleep'):
+            self.servo.trigger_pulse(jiggle=True)
+            self.servo.trigger_servo('tiny', 'scheduled')
+            self.servo.trigger_servo('large', 'scheduled')
+        self.assertEqual({d for _, _, d in self._moves(motor)}, {0.002})
+        self.assertEqual(len(self._moves(motor)), 2 + 2 + 6)
+
+    def test_unjam_rocks_back_then_forward_and_logs_a_tiny(self):
+        with patch('servo_controller._motor') as motor, patch('servo_controller.time.sleep'), \
+             self.assertLogs('petfeedr', level='INFO') as logs:
+            self.servo.trigger_unjam()
+        self.assertEqual(self._moves(motor), [('backward', 100, 0.002), ('forward', 100, 0.002)])
+        motor.return_value.Stop.assert_called_once()
+        completed = [l for l in logs.output if 'Feeding completed' in l]
+        self.assertEqual(len(completed), 1)
+        self.assertIn('(tiny portion, unjam)', completed[0])
+
+    def test_motor_is_stopped_when_the_rock_fails(self):
+        with patch('servo_controller._motor') as motor, patch('servo_controller.time.sleep'):
+            motor.return_value.TurnStep.side_effect = RuntimeError('gpio')
+            with self.assertRaises(RuntimeError):
+                self.servo.trigger_unjam()
+        motor.return_value.Stop.assert_called_once()
+
+    def test_simulation_rocks_without_gpio(self):
+        import DRV8825
+        if not DRV8825.SIMULATION_MODE:
+            self.skipTest('real GPIO here')
+        with patch('servo_controller.time.sleep'), self.assertLogs('petfeedr', level='INFO') as logs:
+            self.servo.trigger_unjam()
+        self.assertTrue(any('[SIM]' in l and '(tiny portion, unjam)' in l for l in logs.output))
+
+    # --- counting it
+
+    def test_unjam_is_a_counted_extra_dispense(self):
+        with patch('feeder_core.trigger_unjam', return_value=0.5) as rock, \
+             patch('feeder_core.trigger_servo') as servo, \
+             patch('feeder_core._track_hopper', return_value=21.125) as hopper_track:
+            self.assertTrue(feeder_core.unjam())
+        rock.assert_called_once()
+        servo.assert_not_called()
+        hopper_track.assert_called_once_with(0.125)
+        import events
+        (ev,) = [e for e in events.read_all() if e['event'] == 'dispense']
+        self.assertEqual((ev['source'], ev['portion'], ev['cups']), ('unjam', 'tiny', 0.125))
+
+    def test_unjam_counts_toward_the_manual_cap(self):
+        import manual_limit
+        self._log_extra('tiny', 'unjam')
+        self.assertEqual(manual_limit.used_today_cups(), 0.125)
+
+    def test_unjam_near_a_slot_is_not_that_slots_meal(self):
+        line = ["2026-09-29 06:00:30,1 - INFO - Feeding completed in 0.8s (tiny portion, unjam)\n"]
+        self.assertEqual(feeder_core.slot_outcome('06:00', date(2026, 9, 29), [], line), (None, None))
+
+    def test_failed_rock_pages_like_a_failed_feed(self):
+        with patch('feeder_core.trigger_unjam', side_effect=RuntimeError('jam')), \
+             patch('feeder_core.notify.send') as send:
+            self.assertFalse(feeder_core.unjam())
+        self.assertIn('tiny portion, unjam', send.call_args[0][0])
+
+    # --- the route
+
+    def test_route_rocks_and_answers_with_state(self):
+        with patch('web_interface.unjam', return_value=True) as rock:
+            resp = self.client.post('/unjam', headers=self.json)
+        self.assertEqual(resp.status_code, 200)
+        rock.assert_called_once_with()
+        self.assertIn('feed', resp.get_json()['state'])
+
+    def test_second_rock_within_two_minutes_refused(self):
+        with patch('web_interface.unjam', return_value=True) as rock:
+            self.client.post('/unjam', headers=self.json)
+            resp = self.client.post('/unjam', headers=self.json)
+        self.assertEqual(resp.status_code, 429)
+        self.assertIn('try again in 120s', resp.get_json()['message'])
+        self.assertEqual(rock.call_count, 1)
+        with patch('web_interface.unjam', return_value=True) as rock, \
+             patch('web_interface.time.monotonic', return_value=time.monotonic() + 121):
+            self.assertEqual(self.client.post('/unjam', headers=self.json).status_code, 200)
+
+    def test_its_cooldown_is_its_own(self):
+        with patch('web_interface.unjam', return_value=True), \
+             patch('web_interface.feed_pet', return_value=True):
+            self.assertEqual(self.client.post('/feed', data={'portion': 'small'}, headers=self.json).status_code, 200)
+            self.assertEqual(self.client.post('/unjam', headers=self.json).status_code, 200)
+
+    def test_refused_once_the_cap_is_used_up(self):
+        self._log_extra('small', 'manual', 3)  # 0.75 of 0.75
+        with patch('web_interface.unjam') as rock:
+            resp = self.client.post('/unjam', headers=self.json)
+        self.assertEqual(resp.status_code, 429)
+        self.assertIn('0.75 of 0.75', resp.get_json()['message'])
+        rock.assert_not_called()
+
+    def test_failed_rock_is_a_500_and_starts_no_cooldown(self):
+        with patch('web_interface.unjam', side_effect=[False, True]) as rock:
+            first = self.client.post('/unjam', headers=self.json)
+            second = self.client.post('/unjam', headers=self.json)
+        self.assertEqual((first.status_code, second.status_code), (500, 200))
+        self.assertEqual(rock.call_count, 2)
+
+    def test_cross_origin_rock_refused(self):
+        with patch('web_interface.unjam') as rock:
+            resp = self.client.post('/unjam', headers={**self.json, 'Origin': 'https://evil.example'})
+        self.assertEqual(resp.status_code, 403)
+        rock.assert_not_called()
+
+    def test_page_has_the_button_and_its_note(self):
+        page = self.client.get('/').get_data(as_text=True)
+        self.assertIn('id="unjam-btn"', page)
+        self.assertIn('Rocks the wheel to free stuck food. Drops a little.', page)
+
+
 class PasscodeCase(TempCwd):
     def setUp(self):
         super().setUp()
@@ -3164,7 +3314,8 @@ class PasscodeCase(TempCwd):
                 ('/delete', {'time': '07:30'}),
                 ('/toggle_fixed', {'time': '07:30'}),
                 ('/toggle_graze', {'time': '07:30'}),
-                ('/update_portion', {'time': '07:30', 'portion': 'large'})]
+                ('/update_portion', {'time': '07:30', 'portion': 'large'}),
+                ('/unjam', {})]
 
 
 class TestPorchKey(PasscodeCase):

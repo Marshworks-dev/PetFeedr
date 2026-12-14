@@ -94,6 +94,12 @@
                         <div class="portion-description" id="portion-desc"></div>
                         <div class="extras-chip" id="extras-chip"></div>
                     </form>
+                    {# A plain tap, unlike Feed's hold: a stray tap costs a tiny at most,
+                       and the cap and a 2-minute cooldown bound it server-side #}
+                    <div class="unjam">
+                        <button type="button" class="btn btn-secondary" id="unjam-btn">Unjam</button>
+                        <p class="unjam-note">Rocks the wheel to free stuck food. Drops a little.</p>
+                    </div>
                     <div class="hopper-info" id="hopper-body"></div>
                     <div class="hopper-refill">
                         <button type="button" class="btn btn-secondary" id="refill-toggle">I refilled it</button>
@@ -240,6 +246,7 @@
             <img id="clip-frame" alt="" width="1280" height="720">
             <div class="clip-controls">
                 <button type="button" class="clip-play" id="clip-play" aria-pressed="false">Play</button>
+                <button type="button" class="clip-play clip-speed" id="clip-speed">2×</button>
                 <input type="range" class="clip-scrub" id="clip-scrub" min="0" max="0" value="0" aria-label="Clip position">
                 <span class="clip-caption" id="clip-caption"></span>
             </div>

@@ -138,7 +138,31 @@ function initHold() {
     });
 }
 
+// Unjam: one tap rocks the paddle wheel; the server owns the cap and cooldown
+function initUnjam() {
+    const btn = $('#unjam-btn');
+    btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = 'Rocking…';
+        await mutate('/unjam', {});
+        btn.textContent = 'Unjam';
+        btn.disabled = !unjamFits;
+    });
+}
+
+// An unjam counts as a tiny, so it goes when no tiny fits in today's extras
+let unjamFits = true;
+
+function renderUnjam(feed) {
+    const btn = $('#unjam-btn');
+    unjamFits = Boolean(feed.fits.tiny);
+    if (btn.textContent === 'Unjam') btn.disabled = !unjamFits;
+    btn.title = unjamFits ? '' : 'Extras reset at midnight';
+}
+
 export function renderFeed(feed) {
+    renderUnjam(feed);
     const btn = $('.feed-circle-btn');
     btn.disabled = feed.no_extras;
     btn.setAttribute('aria-label', feed.no_extras ? 'No extra feeds left today'
@@ -175,4 +199,5 @@ export function initFeed(state) {
     setHTML($('#feed-portions'), portionRadios(state.portions, state.default_portion, 'portion'));
     $('#feed-portions').addEventListener('change', showDescription);
     initHold();
+    initUnjam();
 }
