@@ -130,7 +130,11 @@ def attach_outcomes(schedules, now=None):
             s['grazing_until_12h'] = until.strftime("%I:%M %p").lstrip("0")
         s['status'] = status
         s['late_min'] = late_min
-        s['graze_trail'] = graze_trail(s, todays_events) if s.get('graze') else None
+        # Graze is switched off, so no slot is one any more; a slot that
+        # grazed earlier today (before the switch) still shows its trail
+        grazed = any(e.get('event') == 'graze_pulse' and e.get('scheduled_for') == s['actual_time_24h']
+                     for e in todays_events)
+        s['graze_trail'] = graze_trail(s, todays_events) if grazed else None
         s['clip_events'] = clip_events(s['actual_time_24h'], todays_events)
     return schedules
 
@@ -171,7 +175,7 @@ def graze_trail(slot, todays_events):
 
 
 def _trail_px(slot):
-    count = graze_pulse_count(slot['portion'])
+    count = slot['graze_trail']['pulses']
     return TRAIL_LEAD_PX + TRAIL_GAP_PX * max(0, count - 2)
 
 
@@ -232,7 +236,7 @@ def build_timeline(schedules, extras=()):
         # (on the narrowest phone) is a share of the minutes it spans. A late
         # graze may run the bar a little past midnight to fit.
         for s in schedules:
-            if s.get('graze'):
+            if s.get('graze_trail'):
                 share = _trail_px(s) / NARROWEST_BAR_PX
                 needed = (s['time_minutes'] - share * timeline_start) / (1 - share)
                 timeline_end = max(timeline_end, round(needed) + 5)

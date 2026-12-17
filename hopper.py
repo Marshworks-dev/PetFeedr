@@ -77,7 +77,8 @@ def capacity_lbs(state):
 
 def record_dispense(cups):
     state = load_state()
-    state['cups_since_refill'] = round(state['cups_since_refill'] + cups, 2)
+    # Three decimals: a portion is a third of a cup, and 0.33 three times is 0.99
+    state['cups_since_refill'] = round(state['cups_since_refill'] + cups, 3)
     save_state(state)
     return state
 

@@ -38,7 +38,9 @@ def parse_line(line):
     flags = {p.lower() for p in parts[2:]}
     is_fixed = is_fixed or 'fixed' in flags
 
-    return time_str, portion, is_fixed, 'graze' in flags
+    # A "graze" flag from when graze existed is read and dropped: the
+    # feeding is given all at once
+    return time_str, portion, is_fixed, False
 
 
 def format_line(time_str, portion, is_fixed, graze=False):

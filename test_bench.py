@@ -9,7 +9,6 @@ from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import bench_dispense as bench
-from servo_controller import BASE_STEPS
 
 
 def _schedule(day, *entries):
@@ -18,9 +17,21 @@ def _schedule(day, *entries):
 
 
 class TestPatterns(unittest.TestCase):
+    def test_patterns_keep_the_step_counts_weighed_on_12_16(self):
+        # A record of what was weighed: it doesn't follow the feeder's sizes
+        import servo_controller
+        self.assertEqual(bench.PATTERNS['current'][0], [('backward', 40), ('forward', 140)])
+        self.assertEqual(bench.PATTERNS['wide-rock'][0], [('backward', 100), ('forward', 200)])
+        self.assertEqual(bench.PATTERNS['slow'], ([('backward', 40), ('forward', 140)], 0.004))
+        self.assertEqual(bench.PATTERNS['double-rock'][0],
+                         [('backward', 40), ('forward', 40), ('backward', 40), ('forward', 140)])
+        self.assertNotEqual(bench.PATTERNS['current'][0],
+                            [('backward', servo_controller.SWING_BACK_STEPS),
+                             ('forward', servo_controller.SWING_FORWARD_STEPS)])
+
     def test_every_pattern_turns_the_wheel_as_far_as_one_small(self):
         for name in bench.PATTERNS:
-            self.assertEqual(bench.net_steps(name), BASE_STEPS, name)
+            self.assertEqual(bench.net_steps(name), bench.NET_STEPS, name)
 
     def test_no_pattern_changes_the_step_mode(self):
         # The HAT's DIP switches set the step mode; a pattern that asked for

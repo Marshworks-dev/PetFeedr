@@ -17,9 +17,9 @@ from logging.handlers import TimedRotatingFileHandler
 from datetime import datetime, timedelta, date
 from servo_controller import (trigger_servo, trigger_pulse, trigger_unjam, log_completed,
                               graze_pulse_count, DEFAULT_PORTION, GRAZE_JIGGLE_EVERY, GRAZE_SPAN_S,
-                              UNJAM_PORTION, UNJAM_SOURCE)
+                              PORTION_SIZES, UNJAM_PORTION, UNJAM_SOURCE)
 from DRV8825 import on_raspberry_pi
-from feeding_stats import (PORTION_CUPS, COMPLETED_RE, parse_weekly_stats,
+from feeding_stats import (PORTION_CUPS, LEGACY_PORTION_CUPS, COMPLETED_RE, parse_weekly_stats,
                            calculate_consumption_rate, read_all_log_lines)
 import hopper
 import notify
@@ -88,6 +88,11 @@ def feed_pet(portion=DEFAULT_PORTION, source='scheduled', base_time=None, schedu
     silently unfed pet — so it pushes a phone notification, not just a log.
     """
     with STATE_LOCK:
+        if portion not in PORTION_SIZES:
+            # A size that no longer exists (a "tiny" from an older schedule
+            # file): feed the default and record it as what was dispensed
+            log.warning(f"Unknown portion {portion!r} — feeding a {DEFAULT_PORTION}")
+            portion = DEFAULT_PORTION
         try:
             if source == UNJAM_SOURCE:
                 duration = trigger_unjam()
@@ -96,7 +101,7 @@ def feed_pet(portion=DEFAULT_PORTION, source='scheduled', base_time=None, schedu
         except Exception as e:
             _record_failure(e, portion, source, base_time, scheduled_for)
             return False
-        cups = PORTION_CUPS.get(portion, 0.25)
+        cups = PORTION_CUPS[portion]
         hopper_cups = _track_hopper(cups)
         events.record('dispense', portion=portion, cups=cups, source=source,
                       duration_s=round(duration, 2) if isinstance(duration, (int, float)) else None,
@@ -108,7 +113,7 @@ def feed_pet(portion=DEFAULT_PORTION, source='scheduled', base_time=None, schedu
 def unjam():
     """Rock the paddle wheel free (servo_controller.trigger_unjam). Goes
     through feed_pet because the rock drops food: it's locked, counted as a
-    tiny, journaled as a dispense (so it gets a clip like any feed), pages on a
+    small, journaled as a dispense (so it gets a clip like any feed), pages on a
     motor error like any feed. Returns True on success."""
     return feed_pet(portion=UNJAM_PORTION, source=UNJAM_SOURCE)
 
@@ -160,8 +165,8 @@ def run_graze(portion, base_time, scheduled_for, late_by_min=None, sleep=time.sl
                           scheduled_for=scheduled_for, pulse=i + 1, of=count)
     with STATE_LOCK:
         duration = time.monotonic() - started
-        log_completed(duration, portion, 'graze')
-        cups = PORTION_CUPS.get(portion, 0.25)
+        log_completed(duration, portion, 'graze', thirds=False)
+        cups = LEGACY_PORTION_CUPS.get(portion, 0.25)
         events.record('dispense', portion=portion, cups=cups, source='graze',
                       duration_s=round(duration, 2), base_time=base_time,
                       scheduled_for=scheduled_for, hopper_cups=_track_hopper(cups),
@@ -191,7 +196,8 @@ def _record_partial_graze(portion, base_time, scheduled_for, pulses, count, reas
     partial graze isn't one, so log-based stats undercount this rare case
     rather than overcount it.
     """
-    cups = round(PORTION_CUPS.get(portion, 0.25) * pulses / count, 3)
+    # Graze pulses were the older motion, so the older amounts price them
+    cups = round(LEGACY_PORTION_CUPS.get(portion, 0.25) * pulses / count, 3)
     log.warning(f"Graze for the {scheduled_for} slot stopped after {pulses}/{count} pulses "
                 f"(~{cups} cup, {reason})")
     events.record('dispense', portion=portion, cups=cups, source='graze', partial=True,
@@ -338,6 +344,9 @@ def generate_todays_schedule():
 def scheduled_feed(portion, base_time, scheduled_for, graze=False):
     """Job body for a scheduled slot — dispenses at most once per slot per day.
 
+    `graze` is accepted and ignored: graze is switched off, and a slot that
+    still carries the flag is fed all at once.
+
     The Pi has no battery clock: after a power cut it boots on a saved time
     that can be half an hour stale, then jumps forward when NTP syncs. A
     slot fed just before the outage then looks like it's still ahead, gets
@@ -351,11 +360,6 @@ def scheduled_feed(portion, base_time, scheduled_for, graze=False):
             log.warning(f"Skipping {scheduled_for} feeding — already recorded as {status} today "
                         "(clock jump or restart)")
             return False
-        if graze and graze_crosses_midnight(datetime.now()):
-            log.info(f"The {scheduled_for} graze would run past midnight — feeding it all at once")
-        elif graze:
-            start_graze(portion, base_time, scheduled_for)
-            return True
         return feed_pet(portion=portion, base_time=base_time, scheduled_for=scheduled_for)
 
 
@@ -515,16 +519,6 @@ def catch_up_missed(now=None):
                               scheduled_for=entry['actual_time'], late_by_min=late_min)
                 continue
             log.info(f"Catching up missed {entry['actual_time']} feeding ({late_min} min late)")
-            if entry.get('graze') and graze_crosses_midnight(now):
-                log.info(f"The {entry['actual_time']} graze would run past midnight — "
-                         "feeding it all at once")
-            elif entry.get('graze'):
-                start_graze(entry['portion'], entry['base_time'], entry['actual_time'],
-                            late_by_min=late_min)
-                caught_up.append(entry['actual_time'])
-                notify.send(f"Catching up the {entry['actual_time']} graze {late_min} min late "
-                            "after a restart.", priority=-1)
-                continue
             if feed_pet(portion=entry['portion'], base_time=entry['base_time'],
                         scheduled_for=entry['actual_time'], late_by_min=late_min):
                 caught_up.append(entry['actual_time'])
@@ -545,6 +539,18 @@ def save_todays_schedule(schedule_data):
         log.error(f"Error saving today's schedule: {e}")
 
 
+def _current_entry(entry):
+    """A today's-schedule entry as this build feeds it. A file written by
+    an older build, earlier the same day, can hold a size that is gone or a
+    graze flag: such a slot is fed as the default size, all at once."""
+    if entry.get('portion') in PORTION_SIZES and not entry.get('graze'):
+        return entry
+    entry = dict(entry, graze=False)
+    if entry.get('portion') not in PORTION_SIZES:
+        entry['portion'] = DEFAULT_PORTION
+    return entry
+
+
 def load_todays_schedule():
     """Load today's schedule. Returns None if needs regeneration."""
     if not os.path.exists(TODAYS_SCHEDULE_FILE):
@@ -556,7 +562,7 @@ def load_todays_schedule():
 
         # Check if it's from today
         if data.get('date') == date.today().isoformat():
-            return data.get('schedule', [])
+            return [_current_entry(e) for e in data.get('schedule', [])]
         else:
             return None  # Needs regeneration for new day
     except Exception as e:

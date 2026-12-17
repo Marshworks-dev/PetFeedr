@@ -10,7 +10,11 @@ import re
 from datetime import datetime, timedelta
 
 # Cups per portion size — single source of truth (was duplicated 3x)
-PORTION_CUPS = {'tiny': 0.125, 'small': 0.25, 'medium': 0.50, 'large': 0.75}
+# One swing of the wheel is about 1/3 cup (servo_controller); sizes are 1, 2, 3
+PORTION_CUPS = {'small': 1 / 3, 'medium': 2 / 3, 'large': 1.0}
+# What the sizes dispensed before they became swings. A "Feeding completed"
+# line without the "thirds" mark was written then and still counts as this
+LEGACY_PORTION_CUPS = {'tiny': 0.125, 'small': 0.25, 'medium': 0.50, 'large': 0.75}
 
 # The "Feeding completed" line is the single record of a dispense — written
 # by trigger_servo on success, tagged with its source since the schema change:
@@ -23,12 +27,22 @@ PORTION_CUPS = {'tiny': 0.125, 'small': 0.25, 'medium': 0.50, 'large': 0.75}
 LOG_PREFIX = r'^(?P<date>\d{4}-\d{2}-\d{2}) (?P<time>\d{2}:\d{2}:\d{2})(?:,\d+)? - (?:\w+ - )?'
 COMPLETED_RE = re.compile(LOG_PREFIX +
                           r'(?:\[SIM\] )?(?:✅ )?Feeding completed in [\d.]+s '
-                          r'\((?P<portion>\w+) portion(?:, (?P<source>\w+))?\)')
+                          r'\((?P<portion>\w+) portion(?:, (?P<source>\w+))?(?:, (?P<unit>thirds))?\)')
+
+
+def line_cups(match):
+    """Cups for one COMPLETED_RE match, or None for a size its era never had.
+    The line says which era it is from, so a day holding both adds up."""
+    table = PORTION_CUPS if match['unit'] else LEGACY_PORTION_CUPS
+    return table.get(match['portion'])
 # Feeds someone asked for on top of the schedule: from this page, from
 # Porch (a household companion page, one small a day), or an unjam (the
-# rock that frees the paddle wheel drops a tiny's worth). All count toward
-# the daily extras cap and show as manual in the stats
+# rock that frees the paddle wheel drops about a small). All show as manual
+# in the stats; CAPPED_SOURCES are the ones the daily extras cap counts.
+# An unjam is a repair, not a treat: it has its own daily limit
+# (manual_limit) and never uses up the extras.
 EXTRA_SOURCES = ('manual', 'porch', 'unjam')
+CAPPED_SOURCES = ('manual', 'porch')
 # Failures are logged by feed_pet; parsed separately so they never count as food dispensed
 FAILED_RE = re.compile(LOG_PREFIX +
                        r'Feeding failed \((?P<portion>\w+) portion, (?P<source>\w+)\)')
@@ -129,9 +143,10 @@ def parse_weekly_stats(lines=None):
         match = COMPLETED_RE.match(line.strip())
         if match:
             date_str, portion = match['date'], match['portion']
-            if date_str in stats and portion in PORTION_CUPS:
+            cups = line_cups(match)
+            if date_str in stats and cups is not None:
                 stats[date_str][portion] += 1
-                stats[date_str]['total_cups'] += PORTION_CUPS[portion]
+                stats[date_str]['total_cups'] += cups
                 stats[date_str]['total_feedings'] += 1
                 if match['source'] in EXTRA_SOURCES:
                     stats[date_str]['manual_count'] += 1
@@ -180,7 +195,7 @@ def calculate_daily_total(schedules):
     total_cups = 0
     for sched in schedules:
         if isinstance(sched, dict):
-            total_cups += PORTION_CUPS.get(sched.get('portion', 'small'), 0.25)
+            total_cups += PORTION_CUPS.get(sched.get('portion', 'small'), PORTION_CUPS['small'])
     return total_cups
 
 
@@ -194,14 +209,15 @@ def day_feedings(date_str, lines=None):
         match = COMPLETED_RE.match(line.strip())
         if match:
             portion = match['portion']
-            if match['date'] == date_str and portion in PORTION_CUPS:
+            cups = line_cups(match)
+            if match['date'] == date_str and cups is not None:
                 h, m, _ = match['time'].split(':')
                 hour = int(h)
                 time_12h = f"{hour % 12 or 12}:{m} {'AM' if hour < 12 else 'PM'}"
                 feedings.append({
                     'time': time_12h,
                     'portion': portion,
-                    'cups': PORTION_CUPS[portion],
+                    'cups': cups,
                     'type': match['source'] or 'scheduled'
                 })
 
@@ -254,7 +270,7 @@ def rhythm_week(events, today, schedule_entries, upcoming_times=(), pulse_count=
         scheduled_for = e.get('scheduled_for')
         try:
             if e.get('event') == 'dispense':
-                day['total_cups'] += e.get('cups') or PORTION_CUPS.get(portion, 0)
+                day['total_cups'] += e.get('cups') or LEGACY_PORTION_CUPS.get(portion, 0)
                 mark = {'kind': 'manual' if e.get('source') in EXTRA_SOURCES else 'fed',
                         'pct': _day_pct(ts_time), 'portion': portion,
                         'label': f"{_clock_12h(ts_time)} · {portion} · {e.get('source') or 'scheduled'}"}
