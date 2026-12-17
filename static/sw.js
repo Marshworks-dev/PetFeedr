@@ -13,6 +13,7 @@ const PRECACHE = [
     '/static/js/theme.js',
     '/static/js/ticker.js',
     '/static/js/pour.js',
+    '/static/js/pie.js',
     '/static/js/cards/next.js',
     '/static/js/cards/timeline.js',
     '/static/js/cards/feed.js',

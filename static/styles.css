@@ -1224,7 +1224,10 @@ body {
 }
 
 .portion-segment-label {
-    display: block;
+    display: flex;  /* the pie sits beside the letter, centred as a pair */
+    align-items: center;
+    justify-content: center;
+    gap: 0.35em;
     padding: 0.5rem 1.25rem;
     font-weight: 600;
     font-size: var(--fs-sm);
@@ -1232,6 +1235,13 @@ body {
     transition: background 0.2s ease, color 0.2s ease, transform 0.15s ease;
     background: var(--color-surface);
     color: var(--color-text-muted);
+}
+
+/* A size's pie: its thirds of a cup, in the label's own colour */
+.size-pie {
+    flex: none;
+    width: 1.15em;
+    height: 1.15em;
 }
 
 .portion-segment-label:hover {

@@ -1,7 +1,8 @@
 // Feed controls (in the hopper's panel): press-and-hold to dispense,
 // portion picker, extras left. The pour on Today's bar shows the food landing.
 
-import { $, $$, html, setHTML, pulse } from '../dom.js';
+import { $, $$, html, setHTML, pulse, trusted } from '../dom.js';
+import { pieSvg } from '../pie.js';
 import { mutate, setHoldBusy } from '../store.js';
 import { closePanel } from './feedpanel.js';
 
@@ -17,11 +18,13 @@ let descriptions = {};
 let restingHint = 'Hold to feed';
 let sequenceActive = false;
 
+// One button per size: a pie of its thirds, its letter, and its name and
+// amount as text for screen readers (the pie and the letter are for the eye)
 function portionRadios(portions, defaultPortion, name) {
     return html`${portions.map(p => html`
         <label class="portion-segment" title="${p.label} (${p.desc})">
             <input type="radio" name="${name}" value="${p.name}" ${p.name === defaultPortion ? 'checked' : ''}>
-            <span class="portion-segment-label portion-${p.name}">${p.letter}</span>
+            <span class="portion-segment-label portion-${p.name}">${trusted(pieSvg(p.cups))}<span aria-hidden="true">${p.letter}</span><span class="sr-only">${p.label}, ${p.desc}</span></span>
         </label>`)}`;
 }
 
