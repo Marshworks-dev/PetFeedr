@@ -39,30 +39,32 @@ RUNS_PER_PATTERN = 5
 BAGS = 5            # runs per round: weigh and empty the bags before the next
 GUARD_MIN = 3       # keep this far from a scheduled feed, either side
 
-# Each pattern: microstep mode, steps back, steps forward, seconds per half
-# pulse. Steps are in that mode's own microsteps; net_sixteenths() checks
-# they all come to BASE_STEPS.
+# Each pattern: its moves in order, then seconds per half pulse. Steps are the
+# same units servo_controller counts in; net_steps() checks every pattern
+# comes to BASE_STEPS. The step mode is left alone: on this driver HAT it is
+# set by the DIP switches unless the board was modified, so a pattern that
+# changed it in software would silently turn the wheel a different distance.
+BACK, FORWARD = 'backward', 'forward'
 PATTERNS = {
     # What a Small does today
-    'current': ('1/16step', AGITATION_STEPS, BASE_STEPS + AGITATION_STEPS, STEP_DELAY),
+    'current': ([(BACK, AGITATION_STEPS), (FORWARD, BASE_STEPS + AGITATION_STEPS)], STEP_DELAY),
     # The Unjam rock's swing before the push
-    'wide-rock': ('1/16step', 100, BASE_STEPS + 100, STEP_DELAY),
+    'wide-rock': ([(BACK, 100), (FORWARD, BASE_STEPS + 100)], STEP_DELAY),
     # Today's moves at half the step rate
-    'slow': ('1/16step', AGITATION_STEPS, BASE_STEPS + AGITATION_STEPS, STEP_DELAY * 2),
-    # Quarter steps at the same wheel speed: each step is a bigger shove
-    'coarse': ('1/4step', AGITATION_STEPS // 4, (BASE_STEPS + AGITATION_STEPS) // 4, STEP_DELAY * 4),
+    'slow': ([(BACK, AGITATION_STEPS), (FORWARD, BASE_STEPS + AGITATION_STEPS)], STEP_DELAY * 2),
+    # Today's jiggle twice over before the push
+    'double-rock': ([(BACK, AGITATION_STEPS), (FORWARD, AGITATION_STEPS),
+                     (BACK, AGITATION_STEPS), (FORWARD, BASE_STEPS + AGITATION_STEPS)], STEP_DELAY),
 }
-
-SIXTEENTHS_PER_STEP = {'1/16step': 1, '1/8step': 2, '1/4step': 4, 'halfstep': 8, 'fullstep': 16}
 
 
 class BenchError(Exception):
     """A refusal with a message for the person running the session."""
 
 
-def net_sixteenths(name):
-    mode, back, forward, _ = PATTERNS[name]
-    return (forward - back) * SIXTEENTHS_PER_STEP[mode]
+def net_steps(name):
+    moves, _ = PATTERNS[name]
+    return sum(steps if direction == FORWARD else -steps for direction, steps in moves)
 
 
 def plan_runs(rng):
@@ -118,15 +120,15 @@ def read_schedule():
 def run_pattern(name):
     """Drive the motor through one pattern. Always de-energizes after.
     Returns the elapsed seconds."""
-    mode, back, forward, delay = PATTERNS[name]
+    moves, delay = PATTERNS[name]
     start = time.time()
     motor = None
     try:
         motor = _motor()
-        motor.SetMicroStep('softward', mode)
-        motor.TurnStep(Dir='backward', steps=back, stepdelay=delay)
-        time.sleep(0.1)
-        motor.TurnStep(Dir='forward', steps=forward, stepdelay=delay)
+        for i, (direction, steps) in enumerate(moves):
+            if i:
+                time.sleep(0.1)
+            motor.TurnStep(Dir=direction, steps=steps, stepdelay=delay)
         return time.time() - start
     finally:
         if motor:

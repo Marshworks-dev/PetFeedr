@@ -6,7 +6,7 @@ import random
 import tempfile
 import unittest
 from datetime import datetime
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import bench_dispense as bench
 from servo_controller import BASE_STEPS
@@ -20,7 +20,17 @@ def _schedule(day, *entries):
 class TestPatterns(unittest.TestCase):
     def test_every_pattern_turns_the_wheel_as_far_as_one_small(self):
         for name in bench.PATTERNS:
-            self.assertEqual(bench.net_sixteenths(name), BASE_STEPS, name)
+            self.assertEqual(bench.net_steps(name), BASE_STEPS, name)
+
+    def test_no_pattern_changes_the_step_mode(self):
+        # The HAT's DIP switches set the step mode; a pattern that asked for
+        # another one in software would turn the wheel a different distance
+        motor = MagicMock()
+        with patch.object(bench, '_motor', return_value=motor), patch.object(bench.time, 'sleep'):
+            for name in bench.PATTERNS:
+                bench.run_pattern(name)
+        motor.SetMicroStep.assert_not_called()
+        self.assertEqual(motor.Stop.call_count, len(bench.PATTERNS))
 
     def test_plan_gives_each_pattern_its_runs_spread_across_blocks(self):
         runs = bench.plan_runs(random.Random(1))
