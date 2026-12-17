@@ -29,7 +29,7 @@ import time
 from datetime import datetime, timedelta
 
 from atomicfile import write_atomic
-from servo_controller import (AGITATION_STEPS, BASE_STEPS, GRAZE_SPAN_S,
+from servo_controller import (GRAZE_SPAN_S,
                               STEP_DELAY, _motor)
 
 SESSION_FILE = os.path.join('data', 'bench_session.json')
@@ -39,22 +39,28 @@ RUNS_PER_PATTERN = 5
 BAGS = 5            # runs per round: weigh and empty the bags before the next
 GUARD_MIN = 3       # keep this far from a scheduled feed, either side
 
+# The 12-16 session's own step counts, written out here: the patterns are a
+# record of what was weighed, so they don't follow the feeder's sizes when
+# those change
+NET_STEPS = 100     # net forward rotation of every pattern
+JIGGLE_STEPS = 40   # the short back swing a Small used on 12-16
+
 # Each pattern: its moves in order, then seconds per half pulse. Steps are the
 # same units servo_controller counts in; net_steps() checks every pattern
-# comes to BASE_STEPS. The step mode is left alone: on this driver HAT it is
+# comes to NET_STEPS. The step mode is left alone: on this driver HAT it is
 # set by the DIP switches unless the board was modified, so a pattern that
 # changed it in software would silently turn the wheel a different distance.
 BACK, FORWARD = 'backward', 'forward'
 PATTERNS = {
-    # What a Small does today
-    'current': ([(BACK, AGITATION_STEPS), (FORWARD, BASE_STEPS + AGITATION_STEPS)], STEP_DELAY),
+    # What a Small did on 12-16
+    'current': ([(BACK, JIGGLE_STEPS), (FORWARD, NET_STEPS + JIGGLE_STEPS)], STEP_DELAY),
     # The Unjam rock's swing before the push
-    'wide-rock': ([(BACK, 100), (FORWARD, BASE_STEPS + 100)], STEP_DELAY),
+    'wide-rock': ([(BACK, 100), (FORWARD, NET_STEPS + 100)], STEP_DELAY),
     # Today's moves at half the step rate
-    'slow': ([(BACK, AGITATION_STEPS), (FORWARD, BASE_STEPS + AGITATION_STEPS)], STEP_DELAY * 2),
+    'slow': ([(BACK, JIGGLE_STEPS), (FORWARD, NET_STEPS + JIGGLE_STEPS)], STEP_DELAY * 2),
     # Today's jiggle twice over before the push
-    'double-rock': ([(BACK, AGITATION_STEPS), (FORWARD, AGITATION_STEPS),
-                     (BACK, AGITATION_STEPS), (FORWARD, BASE_STEPS + AGITATION_STEPS)], STEP_DELAY),
+    'double-rock': ([(BACK, JIGGLE_STEPS), (FORWARD, JIGGLE_STEPS),
+                     (BACK, JIGGLE_STEPS), (FORWARD, NET_STEPS + JIGGLE_STEPS)], STEP_DELAY),
 }
 
 

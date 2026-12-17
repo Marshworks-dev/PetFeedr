@@ -19,7 +19,6 @@ from flask import g, has_request_context, request
 
 import camera
 import dashboard
-import graze_rules
 import hopper
 import passcode
 
@@ -28,9 +27,16 @@ STATIC_DIR = Path(__file__).parent / 'static'
 
 
 def cups(value):
-    """0.75 → "¾ cup", 1.125 → "1⅛ cups" — kitchen fractions read faster than
-    decimals. Eighths, so a tiny (⅛ cup) never rounds away to nothing."""
-    eighths = int(round(float(value) * 8))
+    """1/3 → "⅓ cup", 1.33 → "1⅓ cups", 0.75 → "¾ cup" — kitchen fractions
+    read faster than decimals. Portions are thirds of a cup, so an amount
+    that is whole thirds reads in thirds (rounded sums like 0.67 included).
+    Anything else is older history or a mixed day, and reads in eighths."""
+    value = float(value)
+    thirds = round(value * 3)
+    if thirds % 3 and abs(value * 3 - thirds) < 0.05:
+        whole, frac = divmod(thirds, 3)
+        return f"{whole or ''}{['', '⅓', '⅔'][frac]} cup{'s' if whole else ''}"
+    eighths = int(round(value * 8))
     whole, frac = divmod(eighths, 8)
     text = (str(whole) if whole else '') + ['', '⅛', '¼', '⅜', '½', '⅝', '¾', '⅞'][frac] or '0'
     return f"{text} cup{'' if eighths <= 8 and eighths != 0 else 's'}"
@@ -171,25 +177,22 @@ def _clips(feed_events, time_12h, now=None):
 def _schedule_rows(ctx):
     """The editor lists the times as set, not today's randomized draw."""
     rows = sorted(ctx['schedules'], key=lambda s: s['base_time_24h'])
-    entries = [{'time': s['base_time_24h'], 'is_fixed': s['is_fixed'], 'graze': s['graze']}
-               for s in rows]
-    # Why each row can't graze where it is (None when it can). On a graze
-    # saved before the rules it explains why the row may feed all at once
     return [{'base_time': s['base_time_24h'], 'time': s['base_time_12h'],
-             'portion': s['portion'], 'is_fixed': s['is_fixed'], 'graze': s['graze'],
-             'graze_problem': graze_rules.graze_problem(e, entries)}
-            for s, e in zip(rows, entries)]
+             'portion': s['portion'], 'is_fixed': s['is_fixed']}
+            for s in rows]
 
 
 def _feed_card(ctx):
     manual = ctx['manual']
-    no_extras = not any(manual['fits'].values())  # tiny is the last one to stop fitting
+    no_extras = not any(manual['fits'].values())  # a small is the last one to stop fitting
     return {
         'fits': manual['fits'],
         'no_extras': no_extras,
         'extras_label': 'No extras left today' if no_extras
                         else f"{cups(manual['remaining'])} of extras left today",
         'allowance_title': f"Manual feeds are capped at {cups(manual['allowance'])} a day",
+        # Unjam has its own daily limit, apart from the extras
+        'unjams_left': manual['unjams_left'],
         'grazing_label': f"Grazing now, done at {ctx['grazing_until']}" if ctx['grazing_until'] else '',
     }
 

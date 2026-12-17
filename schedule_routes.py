@@ -73,8 +73,9 @@ def add_job():
     # Randomize is ON by default; if unchecked, the time is fixed
     is_fixed = request.form.get('randomize') != 'on'
 
+    # A size that doesn't exist is refused, never quietly turned into another
     if portion not in PORTION_SIZES:
-        portion = DEFAULT_PORTION
+        return error_response('Unknown portion size', 400)
     # A malformed time in the file would crash tomorrow's schedule generation
     if not valid_hhmm(feeding_time):
         return error_response('Feeding time must be HH:MM', 400)
@@ -168,35 +169,10 @@ def toggle_fixed():
 
 @schedule_bp.route('/toggle_graze', methods=['POST'])
 def toggle_graze():
-    """Switch a feeding between all at once and grazed. Today's time stays
-    as rolled — unlike toggle_fixed, nothing about *when* changes."""
-    base_time = request.form.get('base_time', '')
-    try:
-        with STATE_LOCK:
-            entries = schedule_store.read_entries()
-            target = next((e for e in entries if e['time'] == base_time), None)
-            if target is None:
-                return error_response('Feeding time not found', 404)
-            # Turning a graze off is always allowed, even one saved before the rules
-            problem = not target['graze'] and graze_rules.graze_problem(target, entries)
-            if problem:
-                return error_response(problem, 409)
-            target['graze'] = not target['graze']
-            schedule_store.write_entries(entries)
-
-            todays_schedule = load_todays_schedule() or []
-            for entry in todays_schedule:
-                if entry['base_time'] == base_time:
-                    entry['graze'] = target['graze']
-            save_todays_schedule(todays_schedule)
-            resync_today()
-
-        log.info(f"Set {base_time} feeding to {'graze' if target['graze'] else 'all at once'}")
-        return success_response('Feeding set to graze' if target['graze']
-                                else 'Feeding set to all at once')
-    except Exception as e:
-        log.error(f"Error toggling graze: {e}")
-        return error_response('Error toggling graze', 500)
+    """Graze is switched off: every feeding is given all at once, so there
+    is nothing to switch on. The route stays so an older open page gets a
+    plain answer instead of a 404."""
+    return error_response('Graze is switched off. Feedings are given all at once.', 400)
 
 
 @schedule_bp.route('/update_portion', methods=['POST'])
@@ -206,19 +182,14 @@ def update_portion():
     new_portion = request.form.get('portion', DEFAULT_PORTION)
 
     if new_portion not in PORTION_SIZES:
-        new_portion = DEFAULT_PORTION
+        return error_response('Unknown portion size', 400)
 
-    # A tiny is a single drop (graze_rules.TINY_NO_GRAZE), so it takes the graze off
-    graze_dropped = False
     try:
         with STATE_LOCK:
             entries = schedule_store.read_entries()
             for entry in entries:
                 if entry['time'] == base_time:
                     entry['portion'] = new_portion
-                    if new_portion == 'tiny' and entry['graze']:
-                        entry['graze'] = False
-                        graze_dropped = True
             schedule_store.write_entries(entries)
 
             # Keep today's schedule in step so the already-registered job
@@ -227,15 +198,11 @@ def update_portion():
             for entry in todays_schedule:
                 if entry['base_time'] == base_time:
                     entry['portion'] = new_portion
-                    if graze_dropped:
-                        entry['graze'] = False
             save_todays_schedule(todays_schedule)
             resync_today()
 
-        log.info(f"Updated portion for {base_time} to {new_portion}"
-                 + (" (graze off)" if graze_dropped else ""))
-        return success_response(f'Portion updated to {new_portion}'
-                                + ('. A tiny is one drop, so graze is off.' if graze_dropped else ''))
+        log.info(f"Updated portion for {base_time} to {new_portion}")
+        return success_response(f'Portion updated to {new_portion}')
     except Exception as e:
         log.error(f"Error updating portion: {e}")
         return error_response('Error updating portion', 500)

@@ -138,7 +138,7 @@ function initHold() {
     });
 }
 
-// Unjam: one tap rocks the paddle wheel; the server owns the cap and cooldown
+// Unjam: one tap rocks the paddle wheel; the server owns its daily limit and cooldown
 function initUnjam() {
     const btn = $('#unjam-btn');
     btn.addEventListener('click', async () => {
@@ -151,14 +151,15 @@ function initUnjam() {
     });
 }
 
-// An unjam counts as a tiny, so it goes when no tiny fits in today's extras
+// An unjam has its own daily limit, apart from the extras: a jam can be
+// cleared however many extras were given
 let unjamFits = true;
 
 function renderUnjam(feed) {
     const btn = $('#unjam-btn');
-    unjamFits = Boolean(feed.fits.tiny);
+    unjamFits = feed.unjams_left > 0;
     if (btn.textContent === 'Unjam') btn.disabled = !unjamFits;
-    btn.title = unjamFits ? '' : 'Extras reset at midnight';
+    btn.title = unjamFits ? '' : 'Unjam limit reached. Resets at midnight';
 }
 
 export function renderFeed(feed) {

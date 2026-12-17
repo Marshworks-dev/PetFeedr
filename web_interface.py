@@ -14,7 +14,7 @@ import digest
 from feeder_core import feed_pet, unjam, STATE_LOCK, log, setup_logging
 from feeding_stats import day_feedings, PORTION_CUPS
 import manual_limit
-from servo_controller import PORTION_SIZES, DEFAULT_PORTION, UNJAM_PORTION
+from servo_controller import PORTION_SIZES, DEFAULT_PORTION
 from responses import wants_json, error_response, success_response
 from schedule_routes import schedule_bp
 from lock_routes import lock_bp, require_unlock, porch_feed
@@ -113,11 +113,16 @@ def day_detail(date_str):
         return jsonify({'success': False, 'error': 'Invalid date format'}), 400
 
     feedings, total_cups = day_feedings(date_str)
+    # Amounts as words: a third of a cup is 0.3333… as a number
+    for f in feedings:
+        f['cups_label'] = view_state.cups(f['cups'])
+        f['cups'] = round(f['cups'], 3)
     return jsonify({
         'success': True,
         'date': date_str,
         'feedings': feedings,
-        'total_cups': total_cups,
+        'total_cups': round(total_cups, 3),
+        'total_cups_label': view_state.cups(total_cups),
         'total_feedings': len(feedings)
     })
 
@@ -216,7 +221,9 @@ def trigger_feeding():
         if portion != 'small' or 'portion' not in request.form:
             return error_response('Porch can only give a small portion', 400)
     elif portion not in PORTION_SIZES:
-        portion = DEFAULT_PORTION
+        # A size that doesn't exist (an older page's "tiny") is refused,
+        # never quietly changed into a feed nobody asked for
+        return error_response('Unknown portion size', 400)
 
     # Check-and-dispense under the lock so two racing requests can't both pass
     with STATE_LOCK:
@@ -247,21 +254,21 @@ def trigger_feeding():
 def _over_manual_cap(cups, what):
     """The 429 for an extra that would pass today's manual cap, else None.
     Caller holds STATE_LOCK, so the check and the dispense can't be raced."""
-    manual_cups = manual_limit.used_today_cups()
-    allowance = manual_limit.allowance_cups()
-    if manual_cups + cups <= allowance:
+    if not manual_limit.over_cap(cups):
         return None
-    log.warning(f"{what} refused: {manual_cups:g} of {allowance:g} manual cups used today")
+    used = view_state.cups(manual_limit.used_today_cups())
+    allowance = view_state.cups(manual_limit.allowance_cups())
+    log.warning(f"{what} refused: {used} of {allowance} of extras used today")
     return error_response(
-        f'Manual limit reached — {manual_cups:g} of {allowance:g} cups used today '
-        '(resets at midnight)', 429)
+        f'Manual limit reached — {used} of {allowance} used today (resets at midnight)', 429)
 
 
 @app.route('/unjam', methods=['POST'])
 def unjam_wheel():
     """Rock the paddle wheel to free a wedged kernel. It drops about a
-    tiny's worth, so it counts against the manual cap like one, with its
-    own cooldown. The Porch key doesn't open it (lock_routes.porch_feed is
+    small's worth and is counted as one, but it is a repair, not a treat:
+    it doesn't use the extras allowance. It has its own daily limit and
+    cooldown. The Porch key doesn't open it (lock_routes.porch_feed is
     /feed only)."""
     global _last_unjam
     with STATE_LOCK:
@@ -269,9 +276,11 @@ def unjam_wheel():
         if since_last is not None and since_last < manual_limit.UNJAM_COOLDOWN_S:
             return error_response(
                 f'Just rocked it — try again in {int(manual_limit.UNJAM_COOLDOWN_S - since_last) + 1}s', 429)
-        refused = _over_manual_cap(PORTION_CUPS[UNJAM_PORTION], 'Unjam')
-        if refused:
-            return refused
+        if not manual_limit.unjams_left():
+            log.warning(f"Unjam refused: {manual_limit.UNJAM_DAILY_LIMIT} already today")
+            return error_response(
+                f'Unjam limit reached — {manual_limit.UNJAM_DAILY_LIMIT} today (resets at midnight). '
+                'If it is still jammed, turn the wheel by hand.', 429)
         ok = unjam()
         if ok:
             _last_unjam = time.monotonic()

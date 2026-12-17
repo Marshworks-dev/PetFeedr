@@ -70,8 +70,14 @@ def base_url():
 
 
 def _cups(value):
-    """Kitchen fractions in eighths, spelled like view_state.cups."""
-    eighths = int(round(float(value) * 8))
+    """Kitchen fractions spelled like view_state.cups: thirds when the amount
+    is whole thirds (portions are 1/3 cup), eighths for older history."""
+    value = float(value)
+    thirds = round(value * 3)
+    if thirds % 3 and abs(value * 3 - thirds) < 0.05:
+        whole, frac = divmod(thirds, 3)
+        return f"{whole or ''}{['', '⅓', '⅔'][frac]} cup{'s' if whole else ''}"
+    eighths = int(round(value * 8))
     whole, frac = divmod(eighths, 8)
     text = (str(whole) if whole else '') + ['', '⅛', '¼', '⅜', '½', '⅝', '¾', '⅞'][frac] or '0'
     return f"{text} cup{'' if eighths <= 8 and eighths != 0 else 's'}"

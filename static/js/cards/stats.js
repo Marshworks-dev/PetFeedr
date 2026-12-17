@@ -79,13 +79,13 @@ async function openDay(row) {
         setHTML(panel, html`
             <div class="day-detail-header">
                 <span>${dayName}</span>
-                <span class="day-detail-total">${data.total_cups} cups · ${data.total_feedings} feedings</span>
+                <span class="day-detail-total">${data.total_cups_label} · ${data.total_feedings} feedings</span>
             </div>
             <ul class="day-detail-list">
                 ${data.feedings.map(f => html`
                     <li class="day-detail-item">
                         <span class="day-detail-time">${f.time}</span>
-                        <span class="day-detail-portion portion-${f.portion}" title="${f.cups} cups">${f.portion}<span class="detail-cups">${f.cups} cup${f.cups !== 1 ? 's' : ''}</span></span>
+                        <span class="day-detail-portion portion-${f.portion}" title="${f.cups_label}">${f.portion}<span class="detail-cups">${f.cups_label}</span></span>
                         <span class="day-detail-type">${f.type}</span>
                         ${bowl ? html`<button type="button" class="day-detail-bowl" data-bowl-time="${f.time}"
                             aria-label="See the bowl at the ${f.time} feeding">See the bowl</button>` : ''}
