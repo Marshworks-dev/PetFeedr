@@ -16,8 +16,9 @@ AGITATION_STEPS = 40
 # freed it. Step counts set the portion, so slowing down doesn't change it.
 STEP_DELAY = 0.002
 
-# Unjam: rock backward then forward by this much (±11° at 1/16 microstepping),
-# net zero. The 12-14 test at this size dropped ~60 kernels at once, so an
+# Unjam: rock backward then forward by this much, net zero. That is about ±6°
+# on the Waveshare HAT as shipped (its DIP switches all on = 1/32 step; see
+# _motor). The 12-14 test at this size dropped ~60 kernels at once, so an
 # unjam is logged as a tiny and counts like one.
 UNJAM_STEPS = 100
 UNJAM_PORTION = 'tiny'
@@ -68,7 +69,11 @@ def graze_pulse_count(portion_name):
 
 def _motor():
     motor = DRV8825(dir_pin=13, step_pin=19, enable_pin=12, mode_pins=(16, 17, 20))
-    # Use 1/16 microstepping for quieter operation and better torque management
+    # Asks for 1/16 microstepping, but on the Waveshare Stepper Motor HAT this
+    # only takes effect if the software-control resistors are soldered on the
+    # back of the board. As shipped, the DIP switches set the step mode (all
+    # on = 1/32), and every step count in this file was calibrated by weight
+    # on that. Changing the switches changes every portion.
     motor.SetMicroStep('softward', '1/16step')
     return motor
 
