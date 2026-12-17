@@ -20,6 +20,7 @@ don't tap Feed or Unjam while a session is running.
 """
 
 import json
+import math
 import os
 import random
 import statistics
@@ -133,7 +134,8 @@ def run_pattern(name):
 
 
 def unweighed(session):
-    return [r for r in session['runs'] if r['fired_at'] and r['grams'] is None]
+    return [r for r in session['runs']
+            if r['fired_at'] and r['grams'] is None and not r.get('void')]
 
 
 def cmd_plan(seed=None):
@@ -166,8 +168,17 @@ def cmd_next(now=None):
 
     bag = (run['n'] - 1) % BAGS + 1
     print(f"Run {run['n']}/{len(session['runs'])}: {run['pattern']} into bag {bag}")
-    run['elapsed'] = round(run_pattern(run['pattern']), 2)
     run['fired_at'] = now.isoformat(timespec='seconds')
+    try:
+        run['elapsed'] = round(run_pattern(run['pattern']), 2)
+    except Exception as error:
+        # The wheel may have moved before it failed, so the bag can't be
+        # trusted and the run can't be repeated like-for-like: void it
+        run['void'] = str(error)
+        save_session(session)
+        print(f"  run {run['n']} failed and is void. Empty bag {bag} back into the hopper; "
+              "don't weigh it.", file=sys.stderr)
+        raise
     save_session(session)
     print(f"  done in {run['elapsed']}s")
 
@@ -180,9 +191,11 @@ def cmd_weigh(grams):
     if len(grams) != len(waiting):
         raise BenchError(f"{len(waiting)} bags are waiting but {len(grams)} weights were given. "
                          "Nothing recorded.")
+    for g in grams:
+        # float() takes "nan" and "inf"; one of those would poison the report
+        if not math.isfinite(g) or g < 0:
+            raise BenchError(f"{g} isn't a weight. Nothing recorded.")
     for run, g in zip(waiting, grams):
-        if g < 0:
-            raise BenchError(f"A weight can't be negative ({g}). Nothing recorded.")
         run['grams'] = g
     save_session(session)
     for run in waiting:

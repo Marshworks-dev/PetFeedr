@@ -99,11 +99,24 @@ class TestSession(unittest.TestCase):
             bench.cmd_next(self.now)
         self.assertEqual(self.motor.call_count, bench.BAGS)
 
-    def test_a_motor_error_leaves_the_run_unfired(self):
+    def test_a_motor_error_voids_the_run_instead_of_repeating_it(self):
         self.motor.side_effect = RuntimeError('driver fault')
         with self.assertRaises(RuntimeError):
             bench.cmd_next(self.now)
-        self.assertIsNone(bench.load_session()['runs'][0]['fired_at'])
+        first = bench.load_session()['runs'][0]
+        self.assertEqual(first['void'], 'driver fault')
+        self.assertEqual(bench.unweighed(bench.load_session()), [])  # no weight is owed for it
+        self.motor.side_effect = None
+        bench.cmd_next(self.now)
+        self.assertEqual(self.motor.call_count, 2)  # moved on to run 2, not a retry of run 1
+        self.assertEqual(len(bench.unweighed(bench.load_session())), 1)
+
+    def test_weigh_refuses_nan_and_negative(self):
+        bench.cmd_next(self.now)
+        for bad in (float('nan'), float('inf'), -1.0):
+            with self.assertRaises(bench.BenchError):
+                bench.cmd_weigh([bad])
+        self.assertEqual(len(bench.unweighed(bench.load_session())), 1)
 
     def test_weigh_needs_one_weight_per_waiting_bag(self):
         bench.cmd_next(self.now)
