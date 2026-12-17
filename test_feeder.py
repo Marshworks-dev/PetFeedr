@@ -4431,6 +4431,50 @@ class TestHistoryModelJS(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-2000:])
 
 
+class TestSizePies(TempCwd):
+    """Each size shows a pie of its thirds beside its name (static/js/pie.js)."""
+
+    HERE = os.path.dirname(os.path.abspath(__file__))
+
+    def test_node_tests_pass(self):
+        import shutil
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            if os.environ.get('CI'):
+                self.fail('node is not installed on CI')
+            self.skipTest('node not installed')
+        run = subprocess.run([node, '--test', 'test_pie.mjs'], cwd=self.HERE,
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-2000:])
+
+    def test_every_size_picker_draws_the_pie_and_keeps_its_words(self):
+        with open(os.path.join(self.HERE, 'static/js/cards/feed.js')) as f:
+            feed = f.read()
+        # One builder makes the buttons for the feed card and the schedule editor
+        self.assertIn('trusted(pieSvg(p.cups))', feed)
+        self.assertIn('<span class="sr-only">${p.label}, ${p.desc}</span>', feed)
+        with open(os.path.join(self.HERE, 'static/js/cards/sheet.js')) as f:
+            sheet = f.read()
+        self.assertEqual(sheet.count('portionRadios(portions,'), 2)  # each row, and the add form
+        with open(os.path.join(self.HERE, 'static/styles.css')) as f:
+            self.assertIn('.size-pie {', f.read())
+
+    def test_the_page_loads_the_pie_module_and_keeps_it_offline(self):
+        import web_interface
+        client = web_interface.app.test_client()
+        self.assertIn('/static/js/pie.js', client.get('/').get_data(as_text=True))
+        self.assertIn("'/static/js/pie.js'", client.get('/sw.js').get_data(as_text=True))
+        self.assertEqual(client.get('/static/js/pie.js').status_code, 200)
+
+    def test_sizes_reach_the_page_with_the_amounts_the_pies_read(self):
+        import web_interface
+        portions = _api_state(web_interface)['portions']
+        self.assertEqual([round(p['cups'] * 3) for p in portions], [1, 2, 3])
+        self.assertEqual([(p['label'], p['desc']) for p in portions],
+                         [('Small', '~1/3 cup'), ('Medium', '~2/3 cup'), ('Large', '~1 cup')])
+
+
 class TestHistoryDialogKeepsItsSize(unittest.TestCase):
     """Dragging the bowl history must never resize the dialog: content that
     comes and goes with the slider sits in fixed-height slots. Pins those
