@@ -22,6 +22,8 @@ from DRV8825 import on_raspberry_pi
 from feeding_stats import (PORTION_CUPS, LEGACY_PORTION_CUPS, COMPLETED_RE, parse_weekly_stats,
                            calculate_consumption_rate, read_all_log_lines)
 import hopper
+import manual_limit
+import meal_alerts
 import notify
 import events
 import schedule_store
@@ -101,6 +103,7 @@ def feed_pet(portion=DEFAULT_PORTION, source='scheduled', base_time=None, schedu
         except Exception as e:
             _record_failure(e, portion, source, base_time, scheduled_for)
             return False
+        manual_limit.note(source, portion)
         cups = PORTION_CUPS[portion]
         hopper_cups = _track_hopper(cups)
         events.record('dispense', portion=portion, cups=cups, source=source,
@@ -120,9 +123,10 @@ def unjam():
 
 def _record_failure(error, portion, source, base_time, scheduled_for):
     """Log, page, and journal a dispense failure. Caller holds STATE_LOCK."""
+    manual_limit.note(source, portion)
     log.exception(f"Feeding failed ({portion} portion, {source}): {error}")
-    notify.send(f"Feeding FAILED ({portion} portion, {source}): {error} — "
-                "the motor may be jammed.", priority=1)
+    meal_alerts.tell(f"Feeding FAILED ({portion} portion, {source}): {error} — "
+                     "the motor may be jammed.", priority=1)
     events.record('failure', portion=portion, source=source, error=str(error),
                   base_time=base_time, scheduled_for=scheduled_for)
 
@@ -288,15 +292,25 @@ def apply_random_offset(time_str, range_minutes, busy, graze=False):
     return time_str
 
 
+_unreadable_told_on = None
+
+
 def generate_todays_schedule():
     """Read feeding_schedules.txt, roll fresh randomization for non-fixed
     times, and save the result as today's schedule. Does NOT touch the job
     registry — call resync_today() after."""
+    global _unreadable_told_on
     # Default randomization range: ±30 minutes
     range_minutes = 30
 
     with STATE_LOCK:
         entries = schedule_store.read_entries()
+        unreadable = schedule_store.unreadable_lines()
+        if unreadable and _unreadable_told_on != date.today():
+            _unreadable_told_on = date.today()
+            log.error(f"Schedule lines that can't be read: {unreadable}")
+            meal_alerts.tell(f"{len(unreadable)} line(s) of the feeding schedule can't be read, so those "
+                             "meals won't be given. Check the schedule.", priority=1)
         if not entries:
             # A missing or empty schedule means nothing gets fed today. That's
             # never the steady state (a dead SD write, a bad restore), so page.
@@ -305,7 +319,7 @@ def generate_todays_schedule():
                 log.warning(f"{schedule_store.SCHEDULES_FILE} not found. An empty file has been created.")
             else:
                 log.warning(f"{schedule_store.SCHEDULES_FILE} is empty. Starting with an empty schedule.")
-            notify.send("No feedings are scheduled today — check the feeder's schedule.", priority=1)
+            meal_alerts.tell("No feedings are scheduled today — check the feeder's schedule.", priority=1)
             save_todays_schedule([])
             return []
 
@@ -352,14 +366,30 @@ def scheduled_feed(portion, base_time, scheduled_for, graze=False):
     slot fed just before the outage then looks like it's still ahead, gets
     registered again, and would fire a second time. Checking the record
     first makes the job safe against that and any other re-registration.
+
+    That same jump can make a job fire hours after its time. It gets the
+    startup catch-up's rule: fed up to CATCH_UP_WINDOW_MIN late, missed after
+    that, and said out loud either way.
     """
     with STATE_LOCK:
-        today = date.today()
+        now = _now()
+        today = now.date()
+        late_min = _minutes_late(scheduled_for, now)
+        if late_min < -1:
+            # Yesterday's job, fired by a jump past midnight. Feeding it now
+            # would mark today's slot as done; tell_missed_days reports it
+            log.warning(f"Skipping {scheduled_for} feeding — it belongs to an earlier day (clock jump)")
+            return False
         status, _ = slot_outcome(scheduled_for, today, *todays_records(today))
         if status:
             log.warning(f"Skipping {scheduled_for} feeding — already recorded as {status} today "
                         "(clock jump or restart)")
             return False
+        if late_min > CATCH_UP_WINDOW_MIN:
+            _miss([{'actual_time': scheduled_for, 'base_time': base_time, 'portion': portion}], now)
+            return False
+        if late_min >= 1:
+            return _feed_late(portion, base_time, scheduled_for, late_min)
         return feed_pet(portion=portion, base_time=base_time, scheduled_for=scheduled_for)
 
 
@@ -390,8 +420,8 @@ def wait_for_clock_sync(timeout_s=CLOCK_WAIT_S, flag=CLOCK_SYNC_FLAG, is_pi=None
             log.info(f"Clock synced after {int(monotonic() - started)}s — starting the scheduler")
             return True
     log.error("Clock still not synced — scheduling on the saved time, which may be off")
-    notify.send("Feeder started without a synced clock (no network?). Feed times may be off "
-                "until it syncs.", priority=1)
+    meal_alerts.tell("Feeder started without a synced clock (no network?). Feed times may be off "
+                     "until it syncs.", priority=1)
     return False
 
 
@@ -490,53 +520,165 @@ def todays_records(today):
     return todays_events, read_all_log_lines()
 
 
+def _now():
+    return datetime.now()
+
+
+def _minutes_late(actual_time, now):
+    """Whole minutes from today's slot to now; negative when it's still ahead."""
+    slot = datetime.combine(now.date(), datetime.strptime(actual_time, "%H:%M").time())
+    return int((now - slot).total_seconds() // 60)
+
+
+def _feed_late(portion, base_time, scheduled_for, late_min):
+    """Give a meal late and say so. A failed one sends its own alert."""
+    if not feed_pet(portion=portion, base_time=base_time, scheduled_for=scheduled_for,
+                    late_by_min=late_min):
+        return False
+    if late_min >= 1:
+        meal_alerts.tell(f"Gave the {_clock(scheduled_for)} feeding {late_min} min late.", priority=-1)
+    return True
+
+
+def _clock(hhmm):
+    return datetime.strptime(hhmm, "%H:%M").strftime("%-I:%M %p")
+
+
+def _miss(entries, now):
+    """Today's meals that are too late to give: tell someone, then record them."""
+    if not entries:
+        return
+    for entry in entries:
+        log.warning(f"Missed {entry['actual_time']} feeding ({_minutes_late(entry['actual_time'], now)} "
+                    "min ago) — too late to catch up automatically")
+    # Told before it's recorded: a power cut in between repeats the alert,
+    # the other order would lose it
+    _tell_missed([f"{_clock(e['actual_time'])} ({e['portion']})" for e in entries])
+    for entry in entries:
+        # Recorded so the dashboard and streak show the miss honestly
+        events.record('missed', portion=entry['portion'], base_time=entry['base_time'],
+                      scheduled_for=entry['actual_time'],
+                      late_by_min=_minutes_late(entry['actual_time'], now))
+
+
+def _tell_missed(meals):
+    meal_alerts.tell(f"Missed {'a feeding' if len(meals) == 1 else f'{len(meals)} feedings'}: "
+                     f"{', '.join(meals)}. No food was given for "
+                     f"{'it' if len(meals) == 1 else 'them'}.", priority=1)
+
+
+_told_through = None   # the last day tell_missed_days reported, so a retry stays quiet
+
+
+def tell_missed_days(now=None):
+    """Meals missed on days before today: an outage that ran past midnight.
+    Call before today's schedule is generated, which replaces the only record
+    of what was due. Returns what was told.
+
+    Not journaled: a 'missed' event stamped today would mark today's slot at
+    the same time as handled, and it would never be fed."""
+    global _told_through
+    now = now or _now()
+    with STATE_LOCK:
+        try:
+            data = _unsaved
+            if data is None:
+                with open(TODAYS_SCHEDULE_FILE) as f:
+                    data = json.load(f)
+            last_day = date.fromisoformat(data['date'])
+        except FileNotFoundError:
+            return []
+        if last_day >= now.date() or last_day == _told_through:
+            return []
+        day_events, log_lines = todays_records(last_day)
+        missed = [f"{last_day.strftime('%a')} {_clock(e['actual_time'])} ({e['portion']})"
+                  for e in data.get('schedule', [])
+                  if slot_outcome(e['actual_time'], last_day, day_events, log_lines)[0] is None]
+        # Whole days off never had a schedule rolled, so the set times stand in
+        days_off = (now.date() - last_day).days - 1
+        meals_a_day = len(schedule_store.read_entries())
+        if days_off and meals_a_day:
+            missed.append(f"every meal for {days_off} full day{'' if days_off == 1 else 's'} after that")
+        if missed:
+            log.warning(f"Missed on an earlier day: {', '.join(missed)}")
+            meal_alerts.tell(f"Missed on an earlier day: {', '.join(missed)}. "
+                             "No food was given for them.", priority=1)
+        _told_through = last_day
+        return missed
+
+
+def start_new_day():
+    """Midnight, or a clock that jumped past it. Old jobs are dropped before
+    the new ones run: one still pending would feed at yesterday's rolled time,
+    and again at today's. They stay if today's can't be built, so meals go on."""
+    with STATE_LOCK:
+        try:
+            tell_missed_days()
+        except Exception:
+            log.exception("Checking the last day for missed meals failed")
+        generate_todays_schedule()
+        schedule.clear()
+        resync_today()
+        # The day is built by now: raising would build it again, new times
+        # and all, every second
+        try:
+            catch_up_missed()
+        except Exception:
+            log.exception("Catch-up on the new day failed")
+            meal_alerts.tell("The feeder couldn't check for missed meals. Look at the bowl.", priority=1)
+
+
 def catch_up_missed(now=None):
     """Startup: dispense today's feedings that came due while the process
     was down (restart, deploy, power blip). resync_today() re-registers a
     passed time for tomorrow, so without this a restart at 07:02 silently
-    skips breakfast. Only within CATCH_UP_WINDOW_MIN; older misses are
-    logged and left to an outside watchdog (if you run one).
+    skips breakfast. Only within CATCH_UP_WINDOW_MIN; an older miss is left
+    to a person. Both are told (PROMISES.md).
     Returns the list of actual_times that were caught up."""
-    now = now or datetime.now()
+    now = now or _now()
     today = now.date()
-    caught_up = []
+    caught_up, missed = [], []
     with STATE_LOCK:
         todays_events, log_lines = todays_records(today)
         for entry in load_todays_schedule() or []:
             slot = datetime.combine(today, datetime.strptime(entry['actual_time'], "%H:%M").time())
-            late = now - slot
             # Any recorded outcome — including a failure or an earlier
             # catch-up attempt — means hands off: never a second meal
-            if late <= timedelta(0) or slot_outcome(
-                    entry['actual_time'], today, todays_events, log_lines)[0]:
+            if now <= slot or slot_outcome(entry['actual_time'], today, todays_events, log_lines)[0]:
                 continue
-            late_min = int(late.total_seconds() // 60)
-            if late > timedelta(minutes=CATCH_UP_WINDOW_MIN):
-                log.warning(f"Missed {entry['actual_time']} feeding ({late_min} min ago) — "
-                            "too late to catch up automatically")
-                # Recorded so the dashboard and streak show the miss honestly
-                events.record('missed', portion=entry['portion'], base_time=entry['base_time'],
-                              scheduled_for=entry['actual_time'], late_by_min=late_min)
+            if now - slot > timedelta(minutes=CATCH_UP_WINDOW_MIN):
+                missed.append(entry)
                 continue
+            late_min = _minutes_late(entry['actual_time'], now)
             log.info(f"Catching up missed {entry['actual_time']} feeding ({late_min} min late)")
-            if feed_pet(portion=entry['portion'], base_time=entry['base_time'],
-                        scheduled_for=entry['actual_time'], late_by_min=late_min):
+            if _feed_late(entry['portion'], entry['base_time'], entry['actual_time'], late_min):
                 caught_up.append(entry['actual_time'])
-                notify.send(f"Caught up the {entry['actual_time']} feeding {late_min} min late "
-                            "after a restart.", priority=-1)
+        _miss(missed, now)
     return caught_up
 
 
+_unsaved = None        # today's schedule, when the SD card wouldn't take it
+_save_failed_on = None
+
+
 def save_todays_schedule(schedule_data):
-    """Save today's randomized schedule for web UI display."""
+    """Save today's schedule. When the card is full or read-only it's kept in
+    memory instead: without it no job is registered and nothing gets fed."""
+    global _unsaved, _save_failed_on
     data = {
         'date': date.today().isoformat(),
         'schedule': schedule_data
     }
     try:
         write_atomic(TODAYS_SCHEDULE_FILE, json.dumps(data, indent=2))
+        _unsaved = None
     except Exception as e:
         log.error(f"Error saving today's schedule: {e}")
+        _unsaved = data
+        if _save_failed_on != data['date']:
+            _save_failed_on = data['date']
+            meal_alerts.tell("The feeder can't save to its memory card. Meals go on for now, but it may "
+                             "forget what it has fed if it restarts. Check the card.", priority=1)
 
 
 def _current_entry(entry):
@@ -553,6 +695,8 @@ def _current_entry(entry):
 
 def load_todays_schedule():
     """Load today's schedule. Returns None if needs regeneration."""
+    if _unsaved and _unsaved['date'] == date.today().isoformat():
+        return [_current_entry(dict(e)) for e in _unsaved['schedule']]
     if not os.path.exists(TODAYS_SCHEDULE_FILE):
         return None
 

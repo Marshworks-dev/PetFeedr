@@ -37,6 +37,13 @@ def _multipart(fields, jpeg):
     return b''.join(parts), f'multipart/form-data; boundary={boundary}'
 
 
+def can_send():
+    """Whether an alert has anywhere to go: set up, and not a simulation."""
+    if SIMULATION_MODE and os.environ.get('PETFEEDR_NOTIFY_IN_SIM', '').lower() != 'true':
+        return False
+    return bool(os.environ.get('PUSHOVER_TOKEN') and os.environ.get('PUSHOVER_USER'))
+
+
 def send(message, title='PetFeedr', priority=0, sound=ALERT_SOUND,
          url=None, url_title=None, attachment=None):
     """Send a Pushover notification. Returns True on success, False if

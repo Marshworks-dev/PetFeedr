@@ -9,6 +9,7 @@ Callers hold feeder_core.STATE_LOCK for read-modify-write sequences.
 
 import logging
 import os
+from datetime import datetime
 
 from atomicfile import write_atomic
 from servo_controller import PORTION_SIZES, DEFAULT_PORTION
@@ -47,17 +48,32 @@ def format_line(time_str, portion, is_fixed, graze=False):
     return ','.join([time_str, portion] + ['fixed'] * is_fixed + ['graze'] * graze)
 
 
+def _lines():
+    """(readable lines, unreadable ones). A line whose time isn't one is
+    unreadable: it must not stop the day's other meals."""
+    try:
+        with open(SCHEDULES_FILE, errors='replace') as f:
+            lines = [line for line in f if line.strip()]
+    except FileNotFoundError:
+        return [], []
+    good, bad = [], []
+    for line in lines:
+        try:
+            datetime.strptime(parse_line(line)[0], "%H:%M")
+            good.append(line)
+        except ValueError:
+            bad.append(line.strip())
+    return good, bad
+
+
+def unreadable_lines():
+    return _lines()[1]
+
+
 def read_entries():
     """All schedule entries as dicts, in file order. Missing file → []."""
-    try:
-        with open(SCHEDULES_FILE) as f:
-            lines = f.readlines()
-    except FileNotFoundError:
-        return []
     entries = []
-    for line in lines:
-        if not line.strip():
-            continue
+    for line in _lines()[0]:
         time_str, portion, is_fixed, graze = parse_line(line)
         entries.append({'time': time_str, 'portion': portion, 'is_fixed': is_fixed, 'graze': graze})
     return entries

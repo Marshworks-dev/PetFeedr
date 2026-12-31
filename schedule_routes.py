@@ -41,7 +41,8 @@ def replace_today_entry(base_time, portion, is_fixed, graze=False):
     midnight, when the day's schedule is rebuilt from the file.
     """
     current = load_todays_schedule() or []
-    was_today = any(s['base_time'] == base_time for s in current)
+    before = next((s['actual_time'] for s in current if s['base_time'] == base_time), None)
+    was_today = before is not None
     todays_schedule = [s for s in current if s['base_time'] != base_time]
     if is_fixed:
         actual_time = base_time
@@ -51,7 +52,12 @@ def replace_today_entry(base_time, portion, is_fixed, graze=False):
         actual_time = apply_random_offset(base_time, graze_rules.VARY_MIN, busy, graze)
     # Same minute counts as passed: the scheduler registers a time that is
     # not still ahead for tomorrow
-    feeds_today = was_today or actual_time > _now().strftime("%H:%M")
+    now = _now().strftime("%H:%M")
+    if was_today and actual_time <= now < before:
+        # The new time has already passed and the old one hasn't: taking it
+        # would skip the meal, so today keeps the time it had
+        actual_time = before
+    feeds_today = was_today or actual_time > now
     if feeds_today:
         todays_schedule.append({
             'base_time': base_time,

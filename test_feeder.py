@@ -264,10 +264,26 @@ def _api_state(web_interface):
     return body['data']
 
 
+def fresh_process():
+    """Forget what the running feeder keeps in memory."""
+    import manual_limit
+    import meal_alerts
+    manual_limit._seen.update(day=None, feeds=[])
+    meal_alerts._pending = None
+    feeder_core._unsaved = None
+
+
+def clock_at(hhmm):
+    """The feeder's clock, a few seconds into today's HH:MM."""
+    t = datetime.combine(date.today(), datetime.strptime(hhmm, "%H:%M").time())
+    return patch('feeder_core._now', return_value=t + timedelta(seconds=5))
+
+
 class TempCwd(unittest.TestCase):
     """Run in a scratch directory so tests never touch the repo's runtime files."""
 
     def setUp(self):
+        fresh_process()
         self._olddir = os.getcwd()
         self._tmp = tempfile.TemporaryDirectory()
         os.chdir(self._tmp.name)
@@ -340,6 +356,7 @@ class TestResync(unittest.TestCase):
     """Job-registry sync against todays_schedule.json (runs in a temp cwd)."""
 
     def setUp(self):
+        fresh_process()
         self._olddir = os.getcwd()
         self._tmp = tempfile.TemporaryDirectory()
         os.chdir(self._tmp.name)
@@ -2067,6 +2084,9 @@ class TestScheduledFeedIdempotent(TempCwd):
     def setUp(self):
         super().setUp()
         schedule.clear()
+        clock = clock_at('03:00')
+        clock.start()
+        self.addCleanup(clock.stop)
 
     def tearDown(self):
         schedule.clear()
@@ -2181,7 +2201,7 @@ class TestTinyPortion(TempCwd):
         feeder_core.save_todays_schedule([{'base_time': '03:00', 'actual_time': '03:00',
                                            'portion': 'tiny', 'is_fixed': True, 'randomized': False}])
         with patch('feeder_core.trigger_servo', return_value=0.1) as motor, \
-             patch('feeder_core.notify.send'):
+             patch('feeder_core.notify.send'), clock_at('03:00'):
             feeder_core.resync_today()
             schedule.jobs[0].run()
             feeder_core.resync_today()
@@ -2381,7 +2401,7 @@ class TestGraze(TempCwd):
     def test_graze_flagged_slot_feeds_once_all_at_once(self):
         with patch('feeder_core.start_graze') as start, \
              patch('feeder_core.trigger_servo', return_value=0.3) as servo, \
-             patch('feeder_core.trigger_pulse') as pulse, patch('feeder_core.notify.send'):
+             patch('feeder_core.trigger_pulse') as pulse, patch('feeder_core.notify.send'), clock_at('17:34'):
             self.assertTrue(feeder_core.scheduled_feed('large', '17:30', '17:34', graze=True))
             # Handled: a second firing of the same slot does nothing
             feeder_core.scheduled_feed('large', '17:30', '17:34', graze=True)
@@ -2424,7 +2444,7 @@ class TestGraze(TempCwd):
         # Pulses after midnight would mark tomorrow's 23:50 as fed — every other day unfed
         with patch('feeder_core.graze_crosses_midnight', return_value=True), \
              patch('feeder_core.start_graze') as start, \
-             patch('feeder_core.feed_pet', return_value=True) as feed:
+             patch('feeder_core.feed_pet', return_value=True) as feed, clock_at('23:50'):
             self.assertTrue(feeder_core.scheduled_feed('medium', '23:50', '23:50', graze=True))
         start.assert_not_called()
         feed.assert_called_once_with(portion='medium', base_time='23:50', scheduled_for='23:50')
