@@ -31,6 +31,15 @@ _pending = None
 _sending = set()           # ids being sent right now
 
 
+def _readable(alert):
+    """One damaged entry must not cost the others."""
+    try:
+        datetime.fromisoformat(alert['at'])
+        return {'id', 'message', 'priority'} <= alert.keys()
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
 def _load():
     global _pending
     if _pending is not None:
@@ -38,8 +47,7 @@ def _load():
     _pending = []
     try:
         with open(PENDING_FILE) as f:
-            _pending = [a for a in json.load(f) if {'id', 'message', 'priority', 'at'} <= a.keys()
-                        and datetime.fromisoformat(a['at'])]
+            _pending = [a for a in json.load(f) if _readable(a)]
     except FileNotFoundError:
         pass
     except Exception as e:

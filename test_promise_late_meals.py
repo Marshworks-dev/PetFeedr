@@ -304,6 +304,18 @@ class TestOffline(World):
             self.assertEqual(meal_alerts.flush(), 1)
         self.told('fine')
 
+    def test_one_damaged_entry_does_not_cost_the_others(self):
+        self.online = False
+        meal_alerts.tell('fine')
+        with open(meal_alerts.PENDING_FILE) as f:
+            saved = json.load(f)
+        with open(meal_alerts.PENDING_FILE, 'w') as f:
+            json.dump([{**saved[0], 'at': 7}, 'junk', *saved], f)
+        self.reboot()
+        self.online = True
+        self.assertEqual(meal_alerts.flush(), 0)
+        self.told('fine')
+
     def test_the_clock_and_empty_schedule_alerts_wait_too(self):
         self.online = False
         feeder_core.wait_for_clock_sync(timeout_s=0, is_pi=True, flag='/nonexistent/flag')
