@@ -54,7 +54,7 @@ def read_all():
     """All events, oldest first. Malformed lines are skipped with a warning."""
     events = []
     try:
-        with open(EVENTS_FILE) as f:
+        with open(EVENTS_FILE, errors='replace') as f:   # a power cut can leave garbage bytes
             for lineno, line in enumerate(f, 1):
                 line = line.strip()
                 if not line:

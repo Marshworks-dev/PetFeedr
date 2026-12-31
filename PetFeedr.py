@@ -8,13 +8,18 @@ import time
 from datetime import date
 from threading import Thread
 
-from feeder_core import (STATE_LOCK, ensure_today, generate_todays_schedule,
-                         resync_today, catch_up_missed, reconcile_grazes, wait_for_clock_sync,
+from feeder_core import (STATE_LOCK, ensure_today, start_new_day, tell_missed_days,
+                         catch_up_missed, reconcile_grazes, wait_for_clock_sync,
                          log, setup_logging)
 from DRV8825 import SIMULATION_MODE
 import camera
 import digest
+import meal_alerts
 import web_interface
+
+
+DAY_FAILED = "The feeder couldn't set up today's meals, so some may not be given. Check it."
+CHECK_FAILED = "The feeder restarted but couldn't check for missed meals. Look at the bowl."
 
 
 def run():
@@ -34,6 +39,19 @@ def run():
     except Exception:
         log.exception("Digest thread failed to start")
 
+    # Keeps trying alerts the network wasn't up for
+    try:
+        meal_alerts.start()
+    except Exception:
+        log.exception("Meal alert thread failed to start")
+
+    # Before today's schedule replaces the last one
+    try:
+        tell_missed_days()
+    except Exception:
+        log.exception("Checking the last day for missed meals failed")
+        meal_alerts.tell(CHECK_FAILED, priority=1)
+
     log.info("Loading today's feeding schedule.")
 
     try:
@@ -41,6 +59,7 @@ def run():
         log.info("Finished loading feeding times.")
     except Exception as e:
         log.error(f"Error loading feeding schedule: {str(e)}")
+        meal_alerts.tell(DAY_FAILED, priority=1)
 
     # Separate try: a catch-up problem must never stop the scheduler starting
     try:
@@ -51,21 +70,24 @@ def run():
         catch_up_missed()
     except Exception:
         log.exception("Startup catch-up failed")
+        meal_alerts.tell(CHECK_FAILED, priority=1)
 
     log.info("Starting schedule execution.")
     last_date = date.today()
+    told_failed = None   # it's tried again every second; one alert a day is enough
 
     while True:
         # Check if it's a new day - regenerate randomized schedule
         if date.today() != last_date:
             log.info("New day detected - regenerating schedule with fresh randomization")
             try:
-                with STATE_LOCK:
-                    generate_todays_schedule()
-                    resync_today()
+                start_new_day()
                 last_date = date.today()
             except Exception as e:
                 log.error(f"Error regenerating schedule: {e}")
+                if told_failed != date.today():
+                    told_failed = date.today()
+                    meal_alerts.tell(DAY_FAILED, priority=1)
 
         with STATE_LOCK:
             schedule.run_pending()

@@ -9,6 +9,7 @@ leaves room for a real top-up. Resets at midnight.
 import math
 from datetime import date
 
+import events
 from feeding_stats import PORTION_CUPS, CAPPED_SOURCES, day_feedings
 from servo_controller import UNJAM_SOURCE
 import schedule_store
@@ -34,14 +35,41 @@ def allowance_cups():
     return max(CAP_FLOOR_CUPS, thirds / 3)
 
 
+# What this process has seen leave the feeder today. The log and the journal
+# are files, and on a full SD card neither grows: counting only them, the
+# limits would never be reached
+_seen = {'day': None, 'feeds': []}
+
+
+def note(source, portion):
+    """Count a dispense, or one that failed. feed_pet calls it for every one."""
+    today = date.today()
+    if _seen['day'] != today:
+        _seen.update(day=today, feeds=[])
+    _seen['feeds'].append({'type': source, 'cups': PORTION_CUPS.get(portion, 0)})
+
+
+def _given_today(sources):
+    """Today's dispenses from these sources, and the ones that failed. A
+    motor that stops partway has already dropped food and writes no
+    "completed" line, so a failure counts in full: otherwise tapping again
+    after each one would never reach the limit."""
+    today = date.today().isoformat()
+    feedings, _ = day_feedings(today)
+    failed = [{'type': e.get('source'), 'cups': PORTION_CUPS.get(e.get('portion'), 0)}
+              for e in events.read_all()
+              if e.get('event') == 'failure' and e.get('ts', '').startswith(today)]
+    recorded = [f for f in feedings + failed if f['type'] in sources]
+    seen = [f for f in _seen['feeds'] if f['type'] in sources] if _seen['day'] == date.today() else []
+    return max(recorded, seen, key=lambda feeds: sum(f['cups'] for f in feeds))
+
+
 def _extras_today():
-    feedings, _ = day_feedings(date.today().isoformat())
-    return [f for f in feedings if f['type'] in CAPPED_SOURCES]
+    return _given_today(CAPPED_SOURCES)
 
 
 def unjams_today():
-    feedings, _ = day_feedings(date.today().isoformat())
-    return sum(1 for f in feedings if f['type'] == UNJAM_SOURCE)
+    return len(_given_today((UNJAM_SOURCE,)))
 
 
 def unjams_left():

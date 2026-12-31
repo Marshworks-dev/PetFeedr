@@ -55,13 +55,13 @@ def read_all_log_lines():
     rotated = sorted(glob.glob('feeding_log.txt.*'))
     for path in rotated:
         try:
-            with open(path, 'r') as f:
+            with open(path, 'r', errors='replace') as f:
                 lines.extend(f.readlines())
         except (FileNotFoundError, OSError):
             continue
     # current log file has the newest entries
     try:
-        with open('feeding_log.txt', 'r') as f:
+        with open('feeding_log.txt', 'r', errors='replace') as f:
             lines.extend(f.readlines())
     except FileNotFoundError:
         pass
