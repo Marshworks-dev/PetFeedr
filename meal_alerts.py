@@ -38,7 +38,8 @@ def _load():
     _pending = []
     try:
         with open(PENDING_FILE) as f:
-            _pending = [a for a in json.load(f) if {'id', 'message', 'priority', 'at'} <= a.keys()]
+            _pending = [a for a in json.load(f) if {'id', 'message', 'priority', 'at'} <= a.keys()
+                        and datetime.fromisoformat(a['at'])]
     except FileNotFoundError:
         pass
     except Exception as e:

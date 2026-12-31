@@ -292,17 +292,22 @@ def apply_random_offset(time_str, range_minutes, busy, graze=False):
     return time_str
 
 
+_unreadable_told_on = None
+
+
 def generate_todays_schedule():
     """Read feeding_schedules.txt, roll fresh randomization for non-fixed
     times, and save the result as today's schedule. Does NOT touch the job
     registry — call resync_today() after."""
+    global _unreadable_told_on
     # Default randomization range: ±30 minutes
     range_minutes = 30
 
     with STATE_LOCK:
         entries = schedule_store.read_entries()
         unreadable = schedule_store.unreadable_lines()
-        if unreadable:
+        if unreadable and _unreadable_told_on != date.today():
+            _unreadable_told_on = date.today()
             log.error(f"Schedule lines that can't be read: {unreadable}")
             meal_alerts.tell(f"{len(unreadable)} line(s) of the feeding schedule can't be read, so those "
                              "meals won't be given. Check the schedule.", priority=1)
@@ -614,7 +619,13 @@ def start_new_day():
         generate_todays_schedule()
         schedule.clear()
         resync_today()
-        catch_up_missed()
+        # The day is built by now: raising would build it again, new times
+        # and all, every second
+        try:
+            catch_up_missed()
+        except Exception:
+            log.exception("Catch-up on the new day failed")
+            meal_alerts.tell("The feeder couldn't check for missed meals. Look at the bowl.", priority=1)
 
 
 def catch_up_missed(now=None):
